@@ -3708,6 +3708,40 @@ projektem:
   `wmbusmeters/<nazwa>` i dodaj licznik na `/plugins/wmbus` jak każdy inny - bridge nie rozróżnia,
   skąd pochodzi telegram.
 
+## Odbiornik SIA DC-09 (SIA Alarm Systems)
+
+Wtyczka **📡 SIA Alarm Systems** (`/plugins/sia`, kod: `bridge/sia_receiver.py`)
+zamienia bridge w stację monitorującą protokołu **ANSI/SIA DC-09** ("SIA-IP"):
+centrala (np. Satel Integra z ETHM-1 Plus - monitorowanie w formacie SIA)
+wysyła zdarzenia po TCP i/lub UDP, a odbiornik odpowiada `ACK` (przyjęte),
+`NAK` (odrzucone) albo `DUH` (ramka poprawna, treść niezrozumiała).
+
+Konfiguracja w panelu (sekcja `sia` w bazie):
+
+| Pole | Opis |
+|---|---|
+| `port` | port nasłuchu, domyślnie **3910** |
+| `protocol` | `both` (TCP+UDP, domyślnie), `tcp` albo `udp` |
+| `account` | numer konta (identyfikator obiektu), 3-16 znaków HEX, np. `1234` |
+| `key` | klucz AES: format `hex` - 32/48/64 znaki (16/24/32 bajty, AES-128/192/256); format `ascii` - 16/24/32 znaki brane dosłownie (konwencja Home Assistant) |
+| `timestamp_mode` / `max_time_drift_seconds` | sprawdzanie znacznika czasu ramki (`utc` wg normy, `local`, `off`) i dopuszczalna różnica, domyślnie 60 s |
+| `allowed_hosts` | opcjonalna lista adresów/sieci, z których przyjmowane są połączenia |
+| `notify_alarms` | powiadomienia o alarmach (BA, FA, PA, TA...) i ich końcu |
+
+Bezpieczeństwo: wtyczka jest **domyślnie wyłączona** (otwiera port). Gdy konto
+ma klucz, niezaszyfrowane ramki są odrzucane (`NAK`), a klucz nigdy nie trafia
+do odpowiedzi ani do przeglądarki. Zrezygnowano z pakietu `pysiaalarm`, bo w
+wersji 3.2.2 dokleja klucz konta do odpowiedzi przy ramkach z danymi
+rozszerzonymi i przyjmuje jawne ramki dla konta z kluczem. Szyfrowanie
+realizuje pakiet `cryptography`. Zmiany konfiguracji działają bez restartu
+procesu (odbiornik przeładowuje się w 1-2 s). Kontener `bridge` działa w trybie
+`network_mode: host`, więc port jest dostępny bez dodatkowego mapowania -
+pamiętaj tylko o regule zapory.
+
+Przyjęte zdarzenia trafiają do historii (typ zdarzenia `sia`), ostatnie
+zdarzenie do statusu `sia:<konto>:last`, a stan odbiornika do
+`health:sia` (widoczny w `/healthz`).
+
 ## Synchronizacja czasu
 
 Trzy niezależne miejsca, gdzie "czas" ma znaczenie - żaden nie wymaga

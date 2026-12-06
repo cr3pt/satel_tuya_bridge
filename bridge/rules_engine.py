@@ -24,7 +24,7 @@ from .lg_thinq_client import LgThinqClient
 from .smartthings_client import SmartThingsClient
 from .ebus_client import EbusMqttListener
 from . import energy_meters, wmbus
-from .plugin_lifecycle import sync_plugin_lifecycle
+from .plugin_lifecycle import sync_plugin_lifecycle, sync_sia
 from .weather_client import fetch_forecast
 from .boiler_output import build_boiler_publishers, MqttBoilerPublisher, TuyaVirtualDevicePublisher
 from .history_store import HistoryStore
@@ -124,6 +124,7 @@ class RulesEngine:
         )
         self.boiler_automation = BoilerAutomation(config.raw.get("boiler_rules", []), self.scenes)
         self.esphome_manager: EsphomeManager | None = None
+        self.sia_receiver = None
         self.presence_simulation = PresenceSimulation(
             config.raw.get("presence_simulation", {}), self.tuya, location_cfg=self._location_cfg, history=self.history,
         )
@@ -779,6 +780,23 @@ class RulesEngine:
                 f"esphome_meta:{sensor_key}", "esphome_meta", type(info).__name__,
                 label=info.name or sensor_key,
             )
+
+    async def _on_sia_event(self, event: dict) -> None:
+        """Zdarzenie przyjęte (ACK) przez odbiornik SIA DC-09 - patrz bridge/sia_receiver.py."""
+        account = event.get("account", "")
+        number = event.get("zone") or event.get("number") or ""
+        text = f"{event.get('code', '')} {event.get('description', '')}" + (f" (nr {number})" if number else "")
+        self.history.write_event("sia", source=account, detail=event)
+        self.history.set_status(f"sia:{account}:last", "sia", text, label=f"SIA {account}: ostatnie zdarzenie")
+        sia_cfg = self.config.raw.get("sia") or {}
+        if not sia_cfg.get("notify_alarms", True) or not self.notifier.enabled:
+            return
+        if event.get("kind") == "alarm":
+            await self.notifier.send(f"🚨 SIA: {event.get('description', 'alarm')}", f"Konto {account}: {text}.",
+                                     priority="urgent")
+        elif event.get("kind") == "restore":
+            await self.notifier.send(f"✅ SIA: {event.get('description', 'koniec alarmu')}",
+                                     f"Konto {account}: {text}.", priority="default")
 
     async def handle_camera_motion(self, source: str, camera_id: str) -> None:
         now = datetime.now()
@@ -1634,6 +1652,8 @@ class RulesEngine:
             )
             asyncio.create_task(self.esphome_manager.run_forever())
         self._prune_esphome_health()
+
+        await sync_sia(self, self.config)
 
         if self.ha_mqtt:
             def _make_tuya_handler(name):

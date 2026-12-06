@@ -18,6 +18,8 @@ HAP-python==5.2.0
 thinqconnect>=1.0.14
 iqua-softener>=1.0.2
 aioesphomeapi>=46.30.1
+# Szyfrowanie AES odbiornika SIA DC-09 (bridge/sia_receiver.py)
+cryptography>=51.0.1
 pysmartthings>=3.7.3,<4.0; python_version < "3.13"
 pysmartthings>=4.1.0,<5.0; python_version >= "3.13"
 
