@@ -177,6 +177,6 @@ def test_sync_plugin_lifecycle_isolates_failures(monkeypatch):
     async def scenario():
         engine = make_engine()
         result = await pl.sync_plugin_lifecycle(engine, make_config(esphome=None))
-        assert result == {"wmbus": "error", "esphome": "unchanged"}
+        assert result == {"wmbus": "error", "esphome": "unchanged", "sia": "unchanged"}
 
     asyncio.run(scenario())

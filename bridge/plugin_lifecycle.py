@@ -1,7 +1,7 @@
 # Copyright (c) 2026 cr3pt. BSD-3-Clause with Commons Clause (no selling). See LICENSE.
 # SPDX-License-Identifier: BSD-3-Clause AND LicenseRef-Commons-Clause
 
-"""Zgodność działającego bridge'a z flagą `enabled` wtyczek wM-Bus i ESPHome.
+"""Zgodność działającego bridge'a z flagą `enabled` wtyczek wM-Bus, ESPHome i SIA.
 
 `RulesEngine.start()` uruchamia nasłuch wM-Bus i połączenia ESPHome tylko raz,
 przy starcie procesu. Bez tego modułu wyłączenie wtyczki w panelu zostawiało je
@@ -143,6 +143,58 @@ async def sync_esphome(engine, new_config) -> str:
     return "unchanged"
 
 
+def _sia_wanted_cfg(new_config) -> dict | None:
+    cfg = (getattr(new_config, "raw", None) or {}).get("sia") or {}
+    if not cfg.get("enabled", False):
+        return None
+    from .sia_receiver import config_error
+
+    error = config_error(cfg)
+    if error:
+        logger.error("Odbiornik SIA nie wystartuje - błędna konfiguracja: %s", error)
+        return None
+    # Pola bez wpływu na nasłuch nie wymuszają restartu gniazd.
+    return {k: v for k, v in cfg.items() if k not in ("log_level", "notify_alarms")}
+
+
+async def sync_sia(engine, new_config) -> str:
+    """Uruchamia/zatrzymuje odbiornik SIA DC-09 zgodnie z konfiguracją.
+
+    Zwraca: 'stopped', 'started', 'restarted', 'unchanged' albo 'error'.
+    Zmiana portu/konta/klucza działa bez pełnego restartu procesu.
+    """
+    from .sia_receiver import HEALTH_KEY, SiaReceiver
+
+    wanted = _sia_wanted_cfg(new_config)
+    receiver = getattr(engine, "sia_receiver", None)
+    current = {k: v for k, v in receiver.cfg.items() if k not in ("log_level", "notify_alarms")} if receiver else None
+
+    if receiver is not None and wanted == current:
+        return "unchanged"
+    if receiver is not None:
+        await receiver.stop(report=wanted is None)
+        engine.sia_receiver = None
+        if wanted is None:
+            logger.info("Wtyczka SIA wyłączona - zatrzymano odbiornik")
+            return "stopped"
+    if wanted is None:
+        cfg = (getattr(new_config, "raw", None) or {}).get("sia") or {}
+        status = "wyłączono (wtyczka)" if not cfg.get("enabled", False) else "błąd: nieprawidłowa konfiguracja"
+        try:
+            engine.history.set_status(HEALTH_KEY, "system_health", status, label="sia")
+        except Exception:
+            logger.exception("Nie zapisano statusu odbiornika SIA")
+        return "unchanged" if not cfg.get("enabled", False) else "error"
+
+    new_receiver = SiaReceiver(wanted, engine._on_sia_event, history=engine.history)
+    try:
+        await new_receiver.start()
+    except OSError:
+        return "error"
+    engine.sia_receiver = new_receiver
+    return "restarted" if receiver is not None else "started"
+
+
 async def sync_plugin_lifecycle(engine, new_config) -> dict:
     """Wołane na końcu przeładowania konfiguracji. Błąd jednej wtyczki nie
     przerywa reszty przeładowania."""
@@ -157,4 +209,9 @@ async def sync_plugin_lifecycle(engine, new_config) -> dict:
     except Exception:
         logger.exception("Synchronizacja wtyczki ESPHome nie powiodła się")
         result["esphome"] = "error"
+    try:
+        result["sia"] = await sync_sia(engine, new_config)
+    except Exception:
+        logger.exception("Synchronizacja odbiornika SIA nie powiodła się")
+        result["sia"] = "error"
     return result

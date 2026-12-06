@@ -1,0 +1,350 @@
+{#- Copyright (c) 2026 cr3pt. BSD-3-Clause with Commons Clause (no selling). See LICENSE. SPDX-License-Identifier: BSD-3-Clause AND LicenseRef-Commons-Clause -#}
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>SIA Alarm Systems - Panel Satel-Tuya-eBUS</title>
+<link rel="icon" type="image/svg+xml" href="/static/logo.svg">
+<style>
+  :root {
+    --bg: #14161a; --card: #1d2026; --border: #2c3038;
+    --text: #e6e8eb; --muted: #8b93a1; --accent: #4d8dfd;
+    --danger: #e5484d; --ok: #3dd68c;
+  }
+  * { box-sizing: border-box; }
+  body {
+    background: var(--bg); color: var(--text); margin: 0;
+    font-family: -apple-system, "Segoe UI", Roboto, sans-serif;
+    padding: 20px; width: 95%; margin-left: auto; margin-right: auto;
+  }
+  h1 { font-size: 20px; font-weight: 500; margin: 0 0 4px; }
+  h2 { font-size: 16px; font-weight: 600; margin: 0 0 4px; }
+  .nav { margin-bottom: 16px; }
+  .nav a { color: var(--accent); text-decoration: none; font-size: 13px; }
+  .hint { color: var(--muted); font-size: 13px; margin-bottom: 16px; line-height: 1.5; }
+  .section-hint { color: var(--muted); font-size: 13px; margin: 4px 0 14px; line-height: 1.5; }
+  .card, .section {
+    background: var(--card); border: 1px solid var(--border);
+    border-radius: 10px; padding: 18px; margin-bottom: 18px;
+  }
+  input[type=text], input[type=password], input[type=number] {
+    background: #262a32; color: var(--text); border: 1px solid var(--border);
+    border-radius: 6px; padding: 6px 8px; font-size: 13px; width: 100%;
+  }
+  select { background: #262a32; color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; width: 100%; font-size: 13px; }
+  button {
+    background: var(--accent); color: white; border: none; border-radius: 6px;
+    padding: 8px 16px; font-size: 13px; cursor: pointer; font-weight: 500;
+  }
+  button:disabled { opacity: 0.5; cursor: not-allowed; }
+  .actions-bar { display: flex; gap: 10px; margin-top: 16px; align-items: center; flex-wrap: wrap; }
+  .msg-box { font-size: 13px; padding: 10px 12px; border-radius: 6px; margin-top: 12px; display: none; }
+  .msg-box.ok { display: block; background: #16281f; border: 1px solid var(--ok); color: var(--ok); }
+  .msg-box.error { display: block; background: #3a1a1c; border: 1px solid var(--danger); color: var(--danger); }
+  .field-group { margin-bottom: 18px; }
+  .field-group:last-child { margin-bottom: 0; }
+  .field-group > label { display: block; font-size: 13px; color: var(--muted); margin-bottom: 6px; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--border); }
+  th { color: var(--muted); font-weight: 500; }
+  .kind-alarm { color: var(--danger); font-weight: 600; }
+  .kind-restore { color: var(--ok); }
+  .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  @media (max-width: 700px) { .row2 { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+{% include "_nav.html" %}
+
+<h1><img src="/static/logo.svg" alt="" width="28" height="28" style="vertical-align:middle;margin-right:8px;border-radius:6px;">📡 SIA Alarm Systems (SIA DC-09)</h1>
+<div class="hint">
+  Odbiornik zdarzeń w protokole SIA DC-09 ("SIA-IP") - bridge działa jak
+  stacja monitorująca: centrala (np. Satel Integra z ETHM-1 Plus, opcja
+  monitorowania w formacie SIA) wysyła zdarzenia na ten port, a odbiornik
+  odpowiada ACK (przyjęte) albo NAK (odrzucone: zły klucz, CRC, konto, czas).
+  Zdarzenia trafiają do historii, a alarmy - do powiadomień.
+  <strong>Wymagane zalogowanie administratora panelu</strong> do zapisu.
+</div>
+
+<div class="section" id="pluginSettingsSection">
+  <h2>⚙ Ustawienia wtyczki</h2>
+  <div class="section-hint">
+    Włącz/wyłącz tę integrację i ustaw poziom logowania jej zdarzeń
+    (niezależnie od domyślnego poziomu globalnego - zakładka
+    <a href="/system">⚙ Ustawienia ogólne</a>). Odbiornik SIA uruchamia się,
+    zatrzymuje i przeładowuje sam w ciągu 1-2s - bez restartu procesu. Włączenie
+    wymaga wcześniej zapisanej konfiguracji odbiornika niżej. Wtyczka jest
+    domyślnie wyłączona, bo otwiera port w sieci.
+  </div>
+  <div class="field-group">
+    <label style="display:flex; align-items:center; gap:8px; margin:0;">
+      <input type="checkbox" id="pluginEnabledCheckbox">
+      Wtyczka włączona
+    </label>
+  </div>
+  <div class="field-group">
+    <label>Poziom logowania zdarzeń</label>
+    <select id="pluginLogLevelSelect">
+      <option value="">(domyślny globalny)</option>
+      <option value="DEBUG">DEBUG</option>
+      <option value="INFO">INFO</option>
+      <option value="WARNING">WARNING</option>
+      <option value="ERROR">ERROR</option>
+      <option value="CRITICAL">CRITICAL</option>
+    </select>
+  </div>
+  <div class="actions-bar">
+    <button id="savePluginSettingsBtn" type="button">Zapisz ustawienia wtyczki</button>
+  </div>
+  <div id="pluginSettingsMsg" class="msg-box"></div>
+</div>
+
+<div class="section" id="configSection">
+  <h2>Odbiornik</h2>
+  <div class="section-hint">
+    Te same wartości wpisz w centrali (DLOADX: monitorowanie, format SIA-IP):
+    adres IP tego serwera, port, identyfikator (numer konta) i klucz.
+    Klucz nigdy nie wraca do przeglądarki - puste pole przy zapisie oznacza
+    "zostaw bez zmian". Dla konta z kluczem niezaszyfrowane ramki są odrzucane (NAK).
+  </div>
+  <div class="row2">
+    <div class="field-group">
+      <label>Port (domyślnie 3910)</label>
+      <input type="number" id="portInput" min="1" max="65535" placeholder="3910">
+    </div>
+    <div class="field-group">
+      <label>Protokół</label>
+      <select id="protocolSelect">
+        <option value="both">TCP i UDP</option>
+        <option value="tcp">tylko TCP</option>
+        <option value="udp">tylko UDP</option>
+      </select>
+    </div>
+  </div>
+  <div class="field-group">
+    <label>Numer konta (account) - 3-16 znaków szesnastkowych, np. 1234</label>
+    <input type="text" id="accountInput" maxlength="16" placeholder="np. 1234" autocomplete="off">
+  </div>
+  <div class="row2">
+    <div class="field-group">
+      <label>Klucz szyfrujący AES <span id="keySetHint" style="color: var(--muted);"></span></label>
+      <input type="password" id="keyInput" placeholder="(zostaw puste, żeby nie zmieniać)" autocomplete="new-password">
+      <div class="section-hint" id="keyLenHint" style="margin:6px 0 0;"></div>
+    </div>
+    <div class="field-group">
+      <label>Format klucza</label>
+      <select id="keyFormatSelect">
+        <option value="hex">HEX: 32/48/64 znaki 0-9A-F (16/24/32 bajty)</option>
+        <option value="ascii">tekst: 16/24/32 znaki (jak w Home Assistant)</option>
+      </select>
+      <label style="display:flex; align-items:center; gap:8px; margin:10px 0 0;">
+        <input type="checkbox" id="clearKeyCheckbox"> Usuń klucz (transmisja bez szyfrowania - niezalecane)
+      </label>
+    </div>
+  </div>
+  <div class="row2">
+    <div class="field-group">
+      <label>Znacznik czasu w ramce (ochrona przed powtórzeniem)</label>
+      <select id="timestampModeSelect">
+        <option value="utc">UTC (zgodnie z normą DC-09)</option>
+        <option value="local">czas lokalny serwera</option>
+        <option value="off">nie sprawdzaj</option>
+      </select>
+    </div>
+    <div class="field-group">
+      <label>Dopuszczalna różnica czasu [s]</label>
+      <input type="number" id="driftInput" min="5" max="3600" placeholder="60">
+    </div>
+  </div>
+  <div class="row2">
+    <div class="field-group">
+      <label>Dozwolone adresy centrali (opcjonalnie, IP/sieci po przecinku)</label>
+      <input type="text" id="allowedHostsInput" placeholder="np. 192.168.1.20 (puste = wszystkie)">
+    </div>
+    <div class="field-group">
+      <label>Adres nasłuchu</label>
+      <input type="text" id="hostInput" placeholder="0.0.0.0">
+    </div>
+  </div>
+  <div class="field-group">
+    <label style="display:flex; align-items:center; gap:8px; margin:0;">
+      <input type="checkbox" id="notifyAlarmsCheckbox">
+      Wysyłaj powiadomienia o alarmach i ich końcu (kanały z zakładki Powiadomienia)
+    </label>
+  </div>
+  <div class="actions-bar">
+    <button id="saveConfigBtn" type="button">Zapisz</button>
+  </div>
+  <div id="configMsg" class="msg-box"></div>
+</div>
+
+<div class="section" id="statusSection">
+  <h2>Stan i ostatnie zdarzenia</h2>
+  <div class="section-hint" id="healthText">Wczytywanie...</div>
+  <table>
+    <thead><tr><th>Czas</th><th>Konto</th><th>Kod</th><th>Opis</th><th>Nr</th><th>Od</th></tr></thead>
+    <tbody id="eventsBody"><tr><td colspan="6">Wczytywanie...</td></tr></tbody>
+  </table>
+</div>
+
+<script>
+async function authorizedFetch(url, options = {}) {
+  const resp = await fetch(url, options);
+  if (resp.status === 401) {
+    window.location.href = '/login?next=' + encodeURIComponent(location.pathname);
+    throw new Error('Wymagane zalogowanie - przekierowuję na /login...');
+  }
+  return resp;
+}
+
+async function refreshAuthNav() {
+  const link = document.getElementById('authNavLink');
+  try {
+    const status = await (await fetch('/api/auth/status')).json();
+    if (status.logged_in) {
+      link.textContent = '🔓 Wyloguj';
+      link.href = '#';
+      link.onclick = async (e) => {
+        e.preventDefault();
+        await fetch('/api/logout', { method: 'POST' });
+        window.location.reload();
+      };
+    } else {
+      link.textContent = '🔒 Zaloguj';
+      link.href = '/login?next=' + encodeURIComponent(location.pathname);
+      link.onclick = null;
+    }
+  } catch (e) {
+    
+  }
+}
+refreshAuthNav();
+
+function showMsg(elId, ok, text) {
+  const el = document.getElementById(elId);
+  el.className = 'msg-box ' + (ok ? 'ok' : 'error');
+  el.style.display = '';
+  el.textContent = (ok ? '✅ ' : '❌ ') + text;
+}
+
+const PLUGIN_ID = 'sia';
+
+async function loadPluginSettings() {
+  const data = await (await fetch(`/api/plugins/${PLUGIN_ID}/settings`)).json();
+  document.getElementById('pluginEnabledCheckbox').checked = !!data.enabled;
+  document.getElementById('pluginLogLevelSelect').value = data.log_level || '';
+}
+loadPluginSettings();
+
+document.getElementById('savePluginSettingsBtn').addEventListener('click', async () => {
+  const payload = {
+    enabled: document.getElementById('pluginEnabledCheckbox').checked,
+    log_level: document.getElementById('pluginLogLevelSelect').value,
+  };
+  try {
+    const resp = await authorizedFetch(`/api/plugins/${PLUGIN_ID}/settings`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    const data = await resp.json();
+    if (!resp.ok) {
+      showMsg('pluginSettingsMsg', false, data.error || 'Błąd zapisu');
+    } else {
+      showMsg('pluginSettingsMsg', true, data.message);
+    }
+  } catch (e) {
+    showMsg('pluginSettingsMsg', false, 'Błąd komunikacji z serwerem: ' + e);
+  }
+});
+
+function escapeHtml(s) {
+  const d = document.createElement('div');
+  d.textContent = s == null ? '' : String(s);
+  return d.innerHTML;
+}
+
+function updateKeyHint() {
+  const v = document.getElementById('keyInput').value.replace(/[\s:]/g, '');
+  const fmt = document.getElementById('keyFormatSelect').value;
+  const ok = fmt === 'hex' ? (/^[0-9a-fA-F]*$/.test(v) && [32, 48, 64].includes(v.length))
+                           : [16, 24, 32].includes(v.length);
+  document.getElementById('keyLenHint').textContent = v.length
+    ? `${v.length} znaków` + (ok ? ' - poprawna długość' : (fmt === 'hex' ? ' - wymagane 32/48/64 znaki HEX' : ' - wymagane 16/24/32 znaki'))
+    : '';
+}
+document.getElementById('keyInput').addEventListener('input', updateKeyHint);
+document.getElementById('keyFormatSelect').addEventListener('change', updateKeyHint);
+
+async function loadConfig() {
+  const data = await (await fetch('/api/plugins/sia/config')).json();
+  document.getElementById('portInput').value = data.port || 3910;
+  document.getElementById('protocolSelect').value = data.protocol || 'both';
+  document.getElementById('accountInput').value = data.account || '';
+  document.getElementById('keyFormatSelect').value = data.key_format || 'hex';
+  document.getElementById('keySetHint').textContent = data.key_set ? '(zapisany)' : '(brak - bez szyfrowania)';
+  document.getElementById('timestampModeSelect').value = data.timestamp_mode || 'utc';
+  document.getElementById('driftInput').value = data.max_time_drift_seconds || 60;
+  document.getElementById('allowedHostsInput').value = data.allowed_hosts || '';
+  document.getElementById('hostInput').value = data.host || '0.0.0.0';
+  document.getElementById('notifyAlarmsCheckbox').checked = data.notify_alarms !== false;
+  document.getElementById('clearKeyCheckbox').checked = false;
+}
+loadConfig();
+
+document.getElementById('saveConfigBtn').addEventListener('click', async () => {
+  const payload = {
+    port: document.getElementById('portInput').value,
+    protocol: document.getElementById('protocolSelect').value,
+    account: document.getElementById('accountInput').value,
+    key: document.getElementById('keyInput').value,
+    key_format: document.getElementById('keyFormatSelect').value,
+    clear_key: document.getElementById('clearKeyCheckbox').checked,
+    timestamp_mode: document.getElementById('timestampModeSelect').value,
+    max_time_drift_seconds: document.getElementById('driftInput').value,
+    allowed_hosts: document.getElementById('allowedHostsInput').value,
+    host: document.getElementById('hostInput').value,
+    notify_alarms: document.getElementById('notifyAlarmsCheckbox').checked,
+  };
+  try {
+    const resp = await authorizedFetch('/api/plugins/sia/config', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    const data = await resp.json();
+    if (!resp.ok) {
+      showMsg('configMsg', false, (data.error || 'Błąd zapisu') + (data.details ? ' ' + data.details.join('; ') : ''));
+    } else {
+      showMsg('configMsg', true, data.message);
+      document.getElementById('keyInput').value = '';
+      updateKeyHint();
+      await loadConfig();
+    }
+  } catch (e) {
+    showMsg('configMsg', false, 'Błąd komunikacji z serwerem: ' + e);
+  }
+});
+
+async function loadStatus() {
+  try {
+    const data = await (await fetch('/api/plugins/sia/status')).json();
+    document.getElementById('healthText').textContent = 'Stan odbiornika: ' + data.health;
+    const rows = (data.events || []).map(e => `<tr>
+      <td>${escapeHtml(new Date(e.ts * 1000).toLocaleString('pl-PL'))}</td>
+      <td>${escapeHtml(e.account)}</td>
+      <td class="kind-${escapeHtml(e.kind)}">${escapeHtml(e.code)}</td>
+      <td class="kind-${escapeHtml(e.kind)}">${escapeHtml(e.description)}</td>
+      <td>${escapeHtml(e.zone || e.number || '')}</td>
+      <td>${escapeHtml(e.remote || '')}</td></tr>`);
+    document.getElementById('eventsBody').innerHTML = rows.length ? rows.join('') : '<tr><td colspan="6">Brak zdarzeń z ostatnich 30 dni.</td></tr>';
+  } catch (e) {
+    document.getElementById('healthText').textContent = 'Nie udało się pobrać stanu: ' + e;
+  }
+}
+loadStatus();
+setInterval(() => { if (document.visibilityState === 'visible') loadStatus(); }, 10000);
+</script>
+</body>
+</html>

@@ -16,7 +16,7 @@ KEY = '0123456789ABCDEF0123456789ABCDEF'
 
 def test_all_real_plugins_are_discovered():
     assert ERRORS == []
-    assert len(METAS) == 17
+    assert len(METAS) == 18
 
 
 @pytest.mark.parametrize('meta', METAS, ids=lambda meta: meta.id)
