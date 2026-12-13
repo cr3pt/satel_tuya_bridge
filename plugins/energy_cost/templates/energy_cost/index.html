@@ -126,7 +126,7 @@
     <div id="linesBox" style="display:none">
       <h3>Składniki opłat (jak na fakturze)</h3>
       <table>
-        <thead><tr><th>Składnik opłat</th><th class="num">Ilość</th><th>j.m.</th><th class="num">Cena jedn. netto</th><th class="num">Wartość netto</th></tr></thead>
+        <thead><tr><th>Składnik opłat</th><th class="num">Ilość</th><th>j.m.</th><th class="num">Cena jedn. netto</th><th class="num">Wartość netto</th><th class="num">Wartość brutto</th></tr></thead>
         <tbody id="lineRows"></tbody>
       </table>
     </div>
@@ -655,10 +655,12 @@ async function runReport() {
     el('td', { textContent: l.unit }),
     el('td', { className: 'num', textContent: PluginCharts.fmtNum(l.unit_price, 5) }),
     el('td', { className: 'num', textContent: zl(l.net) }),
+    el('td', { className: 'num', textContent: zl(l.gross) }),
   ])));
   if (lines.length) lrows.appendChild(el('tr', { className: 'total' }, [
-    el('td', { textContent: 'Razem netto' }), el('td'), el('td'), el('td'),
+    el('td', { textContent: `Razem (VAT ${r.vat_percent}%)` }), el('td'), el('td'), el('td'),
     el('td', { className: 'num', textContent: zl(r.total_net) }),
+    el('td', { className: 'num', textContent: zl(r.total_gross) }),
   ]));
   document.getElementById('linesBox').style.display = lines.length ? '' : 'none';
   document.getElementById('varNet').textContent = zl(r.variable_net) + ' zł';

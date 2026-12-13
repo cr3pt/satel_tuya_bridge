@@ -543,6 +543,8 @@ class TestInvoiceFees:
         assert lines["Opłata mocowa"]["net"] == pytest.approx(18.61, abs=0.01)
         assert lines["Składnik stały stawki sieciowej"]["net"] == pytest.approx(11.59, abs=0.01)
         assert sum(l["net"] for l in res["lines"]) == pytest.approx(res["total_net"], abs=0.05)
+        assert lines["Opłata mocowa"]["gross"] == pytest.approx(lines["Opłata mocowa"]["net"] * (1 + res["vat_percent"] / 100), abs=0.01)
+        assert sum(l["gross"] for l in res["lines"]) == pytest.approx(res["total_gross"], abs=0.06)
         assert res["fixed_net"] == pytest.approx((8.48 + 24.05 + 14.98) * 24 / 31, abs=0.01)
 
     def test_legacy_fields_still_work(self):
