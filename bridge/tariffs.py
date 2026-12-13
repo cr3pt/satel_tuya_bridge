@@ -459,13 +459,15 @@ def compute_cost(consumption: Consumption, pricing: dict, tariff: Tariff,
         "vat_percent": vat,
         "total_gross": round(gross, 2),
         "missing_prices": missing,
-        "lines": invoice_lines(consumption, pricing, tariff, ts_from, ts_to),
+        "lines": invoice_lines(consumption, pricing, tariff, ts_from, ts_to, vat),
     }
 
 
-def invoice_lines(consumption: Consumption, pricing: dict, tariff: Tariff, ts_from: float, ts_to: float) -> list[dict]:
-    """Pozycje jak na fakturze: składnik, ilość, j.m., cena jedn. netto, wartość netto.
-    Suma `net` = `variable_net` + `fixed_net` z `compute_cost` (z dokładnością do zaokrągleń)."""
+def invoice_lines(consumption: Consumption, pricing: dict, tariff: Tariff, ts_from: float, ts_to: float,
+                  vat_percent: float = 0.0) -> list[dict]:
+    """Pozycje jak na fakturze: składnik, ilość, j.m., cena jedn. netto, wartość netto i brutto.
+    Suma `net` = `variable_net` + `fixed_net` z `compute_cost`, suma `gross` = `total_gross`
+    (z dokładnością do zaokrągleń)."""
     lines: list[dict] = []
     prices = pricing.get("prices") or {}
     multi = len(tariff.zones) > 1
@@ -473,8 +475,9 @@ def invoice_lines(consumption: Consumption, pricing: dict, tariff: Tariff, ts_fr
     def add(label: str, qty: float, unit: str, unit_price: float) -> None:
         # Jak na fakturze: wartość = ilość (zaokrąglona do 0,001) x cena jedn.
         qty = round(qty, 3)
+        net = qty * unit_price
         lines.append({"label": label, "qty": qty, "unit": unit, "unit_price": round(unit_price, 5),
-                      "net": round(qty * unit_price, 2)})
+                      "net": round(net, 2), "gross": round(net * (1 + vat_percent / 100), 2)})
 
     for zone in tariff.zones:
         kwh = consumption.kwh_by_zone.get(zone, 0.0)
