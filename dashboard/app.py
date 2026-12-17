@@ -19,6 +19,7 @@ from quart import Quart, jsonify, redirect, render_template, request, send_file,
 from werkzeug.exceptions import HTTPException, InternalServerError
 from werkzeug.security import generate_password_hash
 
+from bridge.alarm_commands import selected_partitions
 from bridge.config import BridgeConfig
 from bridge.config_store import ConfigStore, resolve_db_and_legacy_paths
 from bridge.log_capture import attach_log_capture
@@ -1180,8 +1181,11 @@ async def api_satel_partitions():
 @app.route("/api/satel/arm", methods=["POST"])
 @require_auth()
 async def api_satel_arm():
-    payload = await request.get_json(silent=True) or {}
-    partitions = payload.get("partitions") or list(satel_partitions_cfg.values())
+    payload = await request.get_json(silent=True)
+    try:
+        partitions = selected_partitions(payload, satel_partitions_cfg)
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
     mode = payload.get("mode", 0)
     command_id = history.enqueue_command("satel_arm", {"partitions": partitions, "mode": mode})
     history.write_event("system", source="dashboard", detail={"message": f"Zlecono uzbrojenie stref {partitions}"})
@@ -1191,8 +1195,11 @@ async def api_satel_arm():
 @app.route("/api/satel/disarm", methods=["POST"])
 @require_auth()
 async def api_satel_disarm():
-    payload = await request.get_json(silent=True) or {}
-    partitions = payload.get("partitions") or list(satel_partitions_cfg.values())
+    payload = await request.get_json(silent=True)
+    try:
+        partitions = selected_partitions(payload, satel_partitions_cfg)
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
     command_id = history.enqueue_command("satel_disarm", {"partitions": partitions})
     history.write_event("system", source="dashboard", detail={"message": f"Zlecono rozbrojenie stref {partitions}"})
     return jsonify({"command_id": command_id, "status": "pending"})

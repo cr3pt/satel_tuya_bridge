@@ -1812,3 +1812,16 @@ class TestCsrfProtection:
         assert "HttpOnly" in cookie
         assert "SameSite=Lax" in cookie
         assert "Secure" not in cookie
+
+
+@pytest.mark.parametrize("action", ["arm", "disarm"])
+@pytest.mark.parametrize("selection", [[], None, [True], [1, 99], "1"])
+async def test_reject_invalid_partitions(client, action, selection):
+    import dashboard.app as dashboard
+
+    response = await client.post(
+        f"/api/satel/{action}", json={"partitions": selection},
+        headers=_basic_auth_header("test_haslo_123"),
+    )
+    assert response.status_code == 400
+    assert dashboard.history.get_pending_commands() == []

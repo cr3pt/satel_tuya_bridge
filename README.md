@@ -1846,6 +1846,12 @@ rest_command:
     content_type: "application/json"
 ```
 
+Panel i MCP zapisują polecenia uzbrojenia i rozbrojenia w kolejce.
+Bridge odrzuca polecenia starsze niż **30 sekund** ze statusem `error`.
+W obiekcie JSON pominięcie pola `partitions` oznacza wszystkie skonfigurowane
+strefy. Jawna lista musi zawierać co najmniej jeden numer i wszystkie numery
+muszą być skonfigurowane. Panel zwraca HTTP 400 dla niepoprawnego wyboru.
+
 Dzięki temu autoryzacja zostaje jedna, spójna, i w jednym miejscu -
 zamiast dwóch równoległych ścieżek sterowania o różnym poziomie
 zabezpieczeń.
@@ -2808,6 +2814,14 @@ na czas), która i tak już samodzielnie gasi urządzenie po upływie
 gdzie doszła nowa opcja "Wyłącz urządzenie".
 
 ### Włączenie "aż do ustania naruszenia" (puste albo zerowe `duration_seconds`)
+
+Każdy cel reguły ma osobne odliczanie. Ponowne wyzwolenie jednego celu
+nie przerywa odliczania pozostałych. Po zmianie mapowania Satela odliczanie
+kończy się na tym samym numerze wyjścia, na którym się rozpoczęło.
+
+Jeśli reguła włączyła urządzenie do ustania naruszenia, zdarzenie
+`restored` kończy tę aktywację również po zamknięciu okna czasowego.
+Bridge pamięta aktywację w ramach bieżącego procesu.
 
 Domyślna akcja "Włącz urządzenie na czas" wymaga stałego czasu
 (`duration_seconds`) - urządzenie gaśnie po jego upływie, NIEZALEŻNIE od

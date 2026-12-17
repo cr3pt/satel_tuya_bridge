@@ -295,3 +295,13 @@ class TestMcpInfoEndpoint:
         data = await resp.get_json()
         assert data["endpoint_url"].endswith("/api/mcp")
         assert "get_status" in data["tools"]
+
+
+async def test_empty_partitions_never_select_all(client):
+    import dashboard.app as dashboard
+
+    await _enable_mcp(client)
+    for command in ("satel_arm", "satel_disarm"):
+        result = await _call_tool(client, command, {"partitions": []})
+        assert result["isError"] is True
+    assert not any(c["command"] in ("satel_arm", "satel_disarm") for c in dashboard.history.get_pending_commands())
