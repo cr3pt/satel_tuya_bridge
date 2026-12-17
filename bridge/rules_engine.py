@@ -35,6 +35,7 @@ from .scheduling import is_within_window
 from .conditions import evaluate_condition
 from .scenes import SceneRunner
 from .presence_simulation import PresenceSimulation
+from .alarm_commands import MAX_COMMAND_AGE_SECONDS, selected_partitions
 from .boiler_automation import BoilerAutomation
 from .maintenance import run_maintenance
 from .ha_discovery import build_wmbus_field_entity, wmbus_state_topic, build_all_entities
@@ -90,7 +91,9 @@ class RulesEngine:
         self.satel_virtual_inputs = SatelVirtualInputTrigger(
             config.satel["host"], config.satel.get("virtual_inputs", {}),
         )
-        self._active_timers: dict[str, asyncio.Task] = {}
+        self._active_timers: dict[str | tuple[str, int | str], asyncio.Task] = {}
+        self._running_targets: dict[str, int] = {}
+        self._until_restored: dict[str, dict] = {}
         self._device_state_last_value: dict[tuple[str, str], str] = {}
         self._own_change_ts: dict[str, float] = {}
         self._target_gen: dict[tuple[str, int], int] = {}
@@ -286,7 +289,7 @@ class RulesEngine:
             if not self._rule_matches_trigger(rule, effective_trigger):
                 continue
 
-            if not self._rule_gate_open(rule, now):
+            if not self._motion_allowed(rule, rule_key, effective_trigger, now):
                 continue
 
             await self._fire_motion_rule(rule, rule_key, source, zone_or_device_id, effective_trigger)
@@ -335,10 +338,16 @@ class RulesEngine:
                 else:
                     continue
 
-            if not self._rule_gate_open(rule, now):
+            if not self._motion_allowed(rule, rule_key, trigger, now):
                 continue
 
             await self._fire_motion_rule(rule, rule_key, source, device_name, trigger)
+
+    def _motion_allowed(self, rule: dict, key: str, trigger: str, now: datetime) -> bool:
+        # Domknij tylko tę regułę, którą wcześniej uruchomiono w otwartym oknie.
+        if trigger == "restored" and self._until_restored.get(key) == rule:
+            return True
+        return self._rule_gate_open(rule, now)
 
     @staticmethod
     def _is_until_restored(rule: dict) -> bool:
@@ -361,7 +370,7 @@ class RulesEngine:
         rule_name = rule.get("name")
         reason = f"reguła ruchu '{rule_name}'" if rule_name else None
         escalation_cfg = rule.get("escalation")
-        if escalation_cfg:
+        if escalation_cfg and not (trigger == "restored" and self._is_until_restored(rule)):
             history = self._escalation_history.setdefault(rule_key, [])
             history.append(time.time())
             cutoff = time.time() - escalation_cfg["window_seconds"]
@@ -391,9 +400,10 @@ class RulesEngine:
         targets = self._rule_targets(rule)
 
         for target in targets:
-            device, _ = self._resolve_target(target, rule)
-            if device in self._active_timers and not self._active_timers[device].done():
-                self._active_timers[device].cancel()
+            device, system = self._resolve_target(target, rule)
+            timer = self._active_timers.get(self._timer_key(system, device))
+            if timer and not timer.done():
+                timer.cancel()
 
         if rule.get("action") == "turn_off":
             for target in targets:
@@ -427,21 +437,21 @@ class RulesEngine:
                         "until_restored": True, "trigger": trigger,
                     },
                 )
+            if trigger == "restored":
+                self._until_restored.pop(rule_key, None)
+            else:
+                self._until_restored[rule_key] = rule
             await self._chain_trigger(rule, trigger, _chain_depth)
             return
 
         duration = rule.get("duration_seconds")
-        if len(targets) == 1:
-            device, target_system = self._resolve_target(targets[0], rule)
-            dimmer = targets[0].get("dimmer_level_percent", rule.get("dimmer_level_percent"))
-            self._active_timers[device] = asyncio.create_task(
+        for target in targets:
+            device, target_system = self._resolve_target(target, rule)
+            dimmer = target.get("dimmer_level_percent", rule.get("dimmer_level_percent"))
+            key = self._timer_key(target_system, device)
+            self._active_timers[key] = asyncio.create_task(
                 self._run_on_for_duration(target_system, device, duration, dimmer, rule_name)
             )
-        else:
-            group_task = asyncio.create_task(self._run_targets_for_duration(targets, rule, duration, rule_name))
-            for target in targets:
-                device, _ = self._resolve_target(target, rule)
-                self._active_timers[device] = group_task
         logger.info(
             "Reguła ruchu: %s(%s) -> %d cel(e) na %ss",
             source, zone_or_device_id, len(targets), duration,
@@ -569,6 +579,7 @@ class RulesEngine:
         if reason is None:
             reason = f"reguła ruchu '{rule_name}'" if rule_name else None
         if rule_name:
+            self._running_targets[rule_name] = self._running_targets.get(rule_name, 0) + 1
             self.history.set_status(f"automation:{rule_name}", "automation", "uruchomiona", label=rule_name)
         try:
             if target_system in ("satel_output", "satel_virtual_input"):
@@ -581,7 +592,9 @@ class RulesEngine:
                         "Pominięto wyłączenie '%s' po czasie - odliczanie zostało zastąpione lub anulowane", device,
                     )
                     return
-                await self._set_target_state(target_system, device, False, reason=reason, supersede=False)
+                # HTTP wysyła tylko impuls. Nie rozwiązuj nazwy ponownie po reload_config.
+                if number is not None:
+                    await self.satel.set_output(number, False)
             else:
                 async def _on_state_change(is_on: bool, device=device) -> None:
                     await self._apply_tuya_own_state(device, "włączone" if is_on else "wyłączone")
@@ -591,24 +604,16 @@ class RulesEngine:
                 )
         finally:
             if rule_name:
-                self.history.set_status(f"automation:{rule_name}", "automation", "bezczynna", label=rule_name)
+                self._running_targets[rule_name] -= 1
+                if not self._running_targets[rule_name]:
+                    del self._running_targets[rule_name]
+                    self.history.set_status(f"automation:{rule_name}", "automation", "bezczynna", label=rule_name)
 
-    async def _run_targets_for_duration(
-        self, targets: list[dict], rule: dict, duration: float, rule_name: str | None,
-    ) -> None:
-        reason = f"reguła ruchu '{rule_name}'" if rule_name else None
-        if rule_name:
-            self.history.set_status(f"automation:{rule_name}", "automation", "uruchomiona", label=rule_name)
-        try:
-            async def _run_one(target: dict):
-                device, target_system = self._resolve_target(target, rule)
-                dimmer = target.get("dimmer_level_percent", rule.get("dimmer_level_percent"))
-                await self._run_on_for_duration(target_system, device, duration, dimmer, None, reason=reason)
-
-            await asyncio.gather(*(_run_one(target) for target in targets))
-        finally:
-            if rule_name:
-                self.history.set_status(f"automation:{rule_name}", "automation", "bezczynna", label=rule_name)
+    def _timer_key(self, system: str, device: str) -> str | tuple[str, int | str]:
+        number = self._satel_output_number(system, device)
+        if number is not None:
+            return ("satel_output", number)
+        return device if system == "tuya" else (system, device)
 
     async def _chain_trigger(self, rule: dict, trigger: str, _chain_depth: int) -> None:
         chain_name = (rule.get("then_trigger_rule") or "").strip()
@@ -636,7 +641,7 @@ class RulesEngine:
             )
             return
         now = datetime.now()
-        if not self._rule_gate_open(target, now):
+        if not self._motion_allowed(target, f"motion_rule_{idx}", trigger, now):
             logger.debug(
                 "Łańcuchowe wyzwolenie '%s' pominięte - okno czasowe/warunek docelowej reguły niespełniony",
                 chain_name,
@@ -1002,13 +1007,19 @@ class RulesEngine:
 
     async def _execute_command(self, cmd: dict) -> None:
         try:
+            if cmd["command"] in ("satel_arm", "satel_disarm"):
+                # Sprawdź tuż przed wykonaniem, także po oczekiwaniu na inne polecenia.
+                if not 0 <= time.time() - cmd["ts"] <= MAX_COMMAND_AGE_SECONDS:
+                    self.history.mark_command_error(cmd["id"], "Polecenie alarmowe utraciło ważność")
+                    return
+                partitions = selected_partitions(
+                    {"partitions": cmd["params"].get("partitions")}, self.config.satel.get("partitions", {}),
+                )
             if cmd["command"] == "satel_arm":
-                partitions = cmd["params"]["partitions"]
                 mode = cmd["params"].get("mode", 0)
                 await self.satel.arm(mode=mode, partitions=partitions)
                 self.history.mark_command_done(cmd["id"], {"message": f"Uzbrojono strefy {partitions}"})
             elif cmd["command"] == "satel_disarm":
-                partitions = cmd["params"]["partitions"]
                 await self.satel.disarm(partitions=partitions)
                 self.history.mark_command_done(cmd["id"], {"message": f"Rozbrojono strefy {partitions}"})
             elif cmd["command"] == "satel_virtual_input":
@@ -1095,6 +1106,10 @@ class RulesEngine:
     async def reload_config(self) -> dict:
         new_config = BridgeConfig.load(self.config.db_path)
         self.config = new_config
+        self._until_restored = {
+            key: rule for i, rule in enumerate(new_config.motion_rules)
+            if self._until_restored.get(key := f"motion_rule_{i}") == rule
+        }
         apply_log_levels(new_config.raw)
         self._rule_name_index = self._build_rule_name_index()
         self._location_cfg = new_config.raw.get("location")

@@ -2572,3 +2572,82 @@ class TestExecuteCommandEsphome:
         result = engine.history.get_command(cmd_id)
         assert result["status"] == "error"
         assert "połączone" in result["result"]["error"]
+
+
+@pytest.mark.parametrize("command", ["satel_arm", "satel_disarm"])
+async def test_alarm_command_expires_even_after_reading_queue(engine, fake_satel, monkeypatch, command):
+    command_id = engine.history.enqueue_command(command, {"partitions": [1]})
+    cmd, = engine.history.get_pending_commands()
+    monkeypatch.setattr(time, "time", lambda: cmd["ts"] + 31)
+    await engine._execute_command(cmd)
+    assert fake_satel.calls == []
+    assert engine.history.get_command(command_id)["status"] == "error"
+    assert engine.history.get_pending_commands() == []
+
+
+async def test_recent_alarm_command_executes(engine, fake_satel):
+    command_id = engine.history.enqueue_command("satel_disarm", {"partitions": [1]})
+    await engine._execute_command(engine.history.get_command(command_id))
+    assert fake_satel.calls == [("disarm", [1])]
+    assert engine.history.get_command(command_id)["status"] == "done"
+
+
+async def test_other_output_keeps_its_timer(engine, fake_satel):
+    fake_satel.monitored_outputs = {"A": 1, "B": 2}
+    targets = [{"target_system": "satel_output", "target_device": name} for name in ("A", "B")]
+    await engine._fire_motion_rule(
+        {"actions": targets, "duration_seconds": 0.05, "name": "pair"}, "group", "satel_zone", 30,
+    )
+    await asyncio.sleep(0)
+    assert fake_satel.violated_outputs == [1, 2]
+    await engine._fire_motion_rule(
+        {**targets[0], "action": "turn_off"}, "single", "satel_zone", 31,
+    )
+    await asyncio.sleep(0)
+    assert engine.history.get_status_value("automation:pair") == "uruchomiona"
+    await asyncio.gather(*engine._active_timers.values(), return_exceptions=True)
+    assert fake_satel.violated_outputs == []
+    assert engine.history.get_status_value("automation:pair") == "bezczynna"
+
+
+@pytest.mark.parametrize("system, mapping", [
+    ("satel_output", "monitored_outputs"), ("satel_virtual_input", "virtual_inputs"),
+])
+async def test_timer_keeps_original_output_number(engine, fake_satel, system, mapping):
+    setattr(fake_satel, mapping, {"A": 1})
+    task = asyncio.create_task(engine._run_on_for_duration(system, "A", 0.05, None, None))
+    await asyncio.sleep(0)
+    assert fake_satel.violated_outputs == [1]
+    setattr(fake_satel, mapping, {"A": 2})
+    await task
+    assert fake_satel.calls == [("output", 1, True), ("output", 1, False)]
+
+
+async def test_restored_after_window_closes(engine, fake_satel):
+    from datetime import datetime
+    from unittest.mock import patch
+
+    fake_satel.monitored_outputs = {"Brama": 5}
+    rule = next(r for r in engine.config.motion_rules if r.get("zone_number") == 21)
+    rule["time_window"] = {"start": "08:00", "end": "09:00"}
+    with patch("bridge.rules_engine.datetime") as clock:
+        clock.now.return_value = datetime(2026, 1, 1, 8, 59)
+        await engine.handle_motion("satel_zone", 21)
+        assert fake_satel.violated_outputs == [5]
+        clock.now.return_value = datetime(2026, 1, 1, 9, 1)
+        await engine.handle_motion("satel_zone", 21, "restored")
+    assert fake_satel.violated_outputs == [], fake_satel.calls
+
+    # Kolejne przywrócenie poza oknem nie może wyłączyć ręcznie włączonego wyjścia.
+    with patch("bridge.rules_engine.datetime") as clock:
+        clock.now.return_value = datetime(2026, 1, 1, 10, 0)
+        await engine.handle_motion("satel_zone", 21, "restored")
+    assert fake_satel.calls == [("output", 5, True), ("output", 5, False)]
+
+
+@pytest.mark.parametrize("params", [{}, {"partitions": []}, {"partitions": [99]}])
+async def test_invalid_queued_disarm_is_rejected(engine, fake_satel, params):
+    command_id = engine.history.enqueue_command("satel_disarm", params)
+    await engine._execute_command(engine.history.get_command(command_id))
+    assert fake_satel.calls == []
+    assert engine.history.get_command(command_id)["status"] == "error"

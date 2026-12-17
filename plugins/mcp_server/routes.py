@@ -10,6 +10,7 @@ import time
 
 from quart import Quart, jsonify, render_template, request
 
+from bridge.alarm_commands import selected_partitions
 from plugins import PluginMeta, register_settings_route
 
 logger = logging.getLogger("bridge.mcp_server")
@@ -173,7 +174,10 @@ async def _tool_run_scene(args, *, get_config_raw, history, **_ctx) -> dict:
 
 
 async def _tool_satel_arm(args, *, get_satel_partitions, history, **_ctx) -> dict:
-    partitions = args.get("partitions") or list(get_satel_partitions().values())
+    try:
+        partitions = selected_partitions(args, get_satel_partitions())
+    except ValueError as exc:
+        raise _ToolError(str(exc)) from exc
     mode = args.get("mode", 0)
     command_id = history.enqueue_command("satel_arm", {"partitions": partitions, "mode": mode})
     history.write_event("system", source="mcp", detail={"message": f"MCP: zlecono uzbrojenie stref {partitions}"})
@@ -182,7 +186,10 @@ async def _tool_satel_arm(args, *, get_satel_partitions, history, **_ctx) -> dic
 
 
 async def _tool_satel_disarm(args, *, get_satel_partitions, history, **_ctx) -> dict:
-    partitions = args.get("partitions") or list(get_satel_partitions().values())
+    try:
+        partitions = selected_partitions(args, get_satel_partitions())
+    except ValueError as exc:
+        raise _ToolError(str(exc)) from exc
     command_id = history.enqueue_command("satel_disarm", {"partitions": partitions})
     history.write_event("system", source="mcp", detail={"message": f"MCP: zlecono rozbrojenie stref {partitions}"})
     cmd = await _await_command(history, command_id)
@@ -259,7 +266,9 @@ def register(app: Quart, *, require_auth, get_auth_guard, get_config_raw, get_co
         if handler is None:
             raise _ToolError(f"Nieznane narzędzie: '{name}'")
         ctx = {"get_config_raw": get_config_raw, "get_satel_partitions": get_satel_partitions, "history": get_history()}
-        return await handler(arguments or {}, **ctx)
+        if not isinstance(arguments, dict):
+            raise _ToolError("Argumenty narzędzia muszą być obiektem JSON")
+        return await handler(arguments, **ctx)
 
     def _jsonrpc_result(req_id, result: dict) -> dict:
         return {"jsonrpc": "2.0", "id": req_id, "result": result}
@@ -287,7 +296,7 @@ def register(app: Quart, *, require_auth, get_auth_guard, get_config_raw, get_co
             return _jsonrpc_result(req_id, {"tools": _tool_defs()})
         if method == "tools/call":
             tool_name = params.get("name")
-            arguments = params.get("arguments") or {}
+            arguments = params.get("arguments", {})
             logger.info("MCP tools/call: %s(%r)", tool_name, arguments)
             try:
                 result = await _dispatch_tool_call(tool_name, arguments)
