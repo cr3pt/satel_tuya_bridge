@@ -14,6 +14,7 @@ class TuyaController:
     def __init__(self, local: TuyaLocalController, cloud: TuyaCloudController):
         self.local = local
         self.cloud = cloud
+        self.on_timer_cancel: Callable[[str], None] | None = None
         self._timer_gen: dict[str, int] = {}
 
     @property
@@ -30,6 +31,8 @@ class TuyaController:
         raise KeyError(f"Nieznane urządzenie Tuya: '{device_name}'")
 
     def cancel_pending_off(self, device_name: str) -> None:
+        if self.on_timer_cancel:
+            self.on_timer_cancel(device_name)
         self._timer_gen[device_name] = self._timer_gen.get(device_name, 0) + 1
 
     async def turn_on(
@@ -41,6 +44,10 @@ class TuyaController:
     async def turn_off(self, device_name: str, reason: str | None = None) -> None:
         self.cancel_pending_off(device_name)
         await self._resolve(device_name).turn_off(device_name, reason=reason)
+
+    async def finish_restored_timer(self, device_name: str) -> None:
+        # Zakończenie własnego odliczania nie jest ręczną zmianą stanu.
+        await self._resolve(device_name).turn_off(device_name, reason="wznowienie odliczania")
 
     async def toggle(self, device_name: str, reason: str | None = None) -> None:
         self.cancel_pending_off(device_name)
@@ -64,7 +71,11 @@ class TuyaController:
     ) -> None:
         self.cancel_pending_off(device_name)
         generation = self._timer_gen[device_name]
+        async def current_state(is_on: bool) -> None:
+            if on_state_change and self._timer_gen.get(device_name) == generation:
+                await on_state_change(is_on)
+
         await self._resolve(device_name).turn_on_for_duration(
-            device_name, duration_seconds, dimmer_level_percent, reason=reason, on_state_change=on_state_change,
+            device_name, duration_seconds, dimmer_level_percent, reason=reason, on_state_change=current_state if on_state_change else None,
             still_valid=lambda: self._timer_gen.get(device_name) == generation,
         )

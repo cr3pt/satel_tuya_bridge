@@ -2813,6 +2813,30 @@ na czas), która i tak już samodzielnie gasi urządzenie po upływie
 "Wyzwalacz" (Naruszenie czujki / Ustanie naruszenia) obok pola "Akcja",
 gdzie doszła nowa opcja "Wyłącz urządzenie".
 
+### Odliczanie po restarcie i diagnostyka reguł ruchu
+
+Po udanym włączeniu na określony czas bridge zapisuje termin wyłączenia
+w bazie historii. Przy ponownym uruchomieniu wczytuje termin i sprawdza
+przypisanie urządzenia. Dotyczy to wyjść Satela, wejść wirtualnych w trybie
+biblioteki oraz urządzeń Tuya z identyfikatorem. Bridge wznawia wyłącznie
+odliczanie do wyłączenia. Nie ponawia włączenia ani impulsów HTTP.
+Opóźnienia w scenach i Flow oraz reguły bez czasu trwania są poza tym mechanizmem.
+
+Jeśli termin minął w czasie przerwy, bridge może wysłać wyłączenie jeszcze
+przez **5 minut po terminie**. W tym czasie czeka na połączenie z centralą
+i ponawia nieudane próby. Po przekroczeniu limitu trzeba sprawdzić stan
+ręcznie. Zmiana przypisania, wyłączenie integracji lub wykrycie, że urządzenie
+jest już wyłączone, zatrzymują wznowione odliczanie. Bridge nie widzi zmian
+ręcznych wykonanych w czasie przerwy, jeśli urządzenie wróciło do stanu
+włączonego przed kolejnym odczytem.
+
+W panelu **Automatyzacje → Diagnostyka reguł ruchu** po zalogowaniu zobaczysz
+zaplanowane wyłączenia i 300 ostatnich wpisów. Filtry pozwalają wyszukać
+regułę, urządzenie lub powód pominięcia. Dla prostego warunku liczbowego
+widać również odczyt i próg. Widok pobiera dane co 5 sekund, gdy jest otwarty
+i karta jest widoczna. Wynik polecenia opisuje działanie bridge'a i nie
+zastępuje potwierdzenia stanu fizycznego urządzenia.
+
 ### Włączenie "aż do ustania naruszenia" (puste albo zerowe `duration_seconds`)
 
 Każdy cel reguły ma osobne odliczanie. Ponowne wyzwolenie jednego celu

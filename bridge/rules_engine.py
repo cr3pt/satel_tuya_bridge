@@ -42,6 +42,7 @@ from .ha_discovery import build_wmbus_field_entity, wmbus_state_topic, build_all
 from .ha_mqtt import HomeAssistantMqttBridge
 from .homekit_bridge import HomeKitBridge, resolve_homekit_config
 from .flow_engine import FlowEngine
+from .motion_timers import MotionTimers
 
 logger = logging.getLogger("bridge.rules")
 
@@ -70,7 +71,9 @@ class RulesEngine:
         )
         grace_seconds = (notify_cfg or {}).get("grace_seconds", 120)
 
+        self.motion = MotionTimers(self.history)
         self.tuya = _build_tuya_controller(config.tuya)
+        self.tuya.on_timer_cancel = lambda name: self.motion.cancel(f"tuya:{name}")
         self.satel = SatelIntegraClient(
             config.satel["host"],
             config.satel["port"],
@@ -205,18 +208,44 @@ class RulesEngine:
             if rule.get("name")
         }
 
-    def _rule_gate_open(self, rule: dict, now: datetime) -> bool:
+    def _rule_gate_open(self, rule: dict, now: datetime, label: str) -> bool:
         if not is_within_window(rule.get("time_window"), self._location_cfg, now):
+            window = rule.get("time_window") or {}
+            self.motion.trace(label, "skip", f"Poza oknem czasowym {window.get('start')}–{window.get('end')}")
             return False
         condition = rule.get("condition")
         if not condition:
             return True
         try:
-            return evaluate_condition(
-                condition, get_status_value=self.history.get_status_value,
+            checks = {}
+
+            def read_status(key):
+                checks[key] = self.history.get_status_value(key)
+                return checks[key]
+
+            allowed = evaluate_condition(
+                condition, get_status_value=read_status,
                 location_cfg=self._location_cfg, now=now,
             )
+            if not allowed:
+                message = "Niespełniony dodatkowy warunek reguły"
+                if condition.get("type") == "state":
+                    key = condition["key"]
+                    message += f" · {key}"
+                    for op, symbol in (("gt", ">"), ("gte", "≥"), ("lt", "<"), ("lte", "≤")):
+                        if op in condition:
+                            try:
+                                actual = f"{float(checks[key]):g}"
+                                threshold = f"{float(condition[op]):g}"
+                            except (ValueError, TypeError):
+                                message += " · brak wartości liczbowej"
+                            else:
+                                message += f" · odczyt {actual}, wymagane {symbol} {threshold}"
+                            break
+                self.motion.trace(label, "skip", message)
+            return allowed
         except Exception:
+            self.motion.trace(label, "error", "Błąd sprawdzania warunku")
             logger.exception(
                 "Błąd ewaluacji warunku reguły ruchu '%s' - traktuję jako niespełniony",
                 rule.get("name", "?"),
@@ -282,11 +311,13 @@ class RulesEngine:
             if rule.get("source_combinator") == "and" and len(sources) > 1:
                 effective_trigger = self._resolve_and_trigger(rule, rule_key, sources)
                 if effective_trigger is None:
+                    self.motion.trace(rule.get("name") or rule_key, "skip", "Bez zmiany łącznego stanu źródeł AND")
                     continue
             else:
                 effective_trigger = trigger
 
             if not self._rule_matches_trigger(rule, effective_trigger):
+                self.motion.trace(rule.get("name") or rule_key, "skip", "Inny typ zdarzenia niż ustawiony w regule")
                 continue
 
             if not self._motion_allowed(rule, rule_key, effective_trigger, now):
@@ -295,6 +326,8 @@ class RulesEngine:
             await self._fire_motion_rule(rule, rule_key, source, zone_or_device_id, effective_trigger)
 
     async def handle_device_state(self, source: str, device_name: str, value: str, own: bool = False) -> None:
+        if source == "tuya_state" and value == "wyłączone" and not own:
+            self.motion.observed_off(f"tuya:{device_name}")
         state_key = (source, device_name)
         old_value = self._device_state_last_value.get(state_key)
         self._device_state_last_value[state_key] = value
@@ -328,6 +361,7 @@ class RulesEngine:
             if rule.get("source_combinator") == "and" and len(sources) > 1:
                 trigger = self._resolve_and_trigger(rule, rule_key, sources)
                 if trigger is None:
+                    self.motion.trace(rule.get("name") or rule_key, "skip", "Bez zmiany łącznego stanu źródeł AND")
                     continue
             else:
                 trigger_value = matching[0].get("trigger_value")
@@ -347,7 +381,7 @@ class RulesEngine:
         # Domknij tylko tę regułę, którą wcześniej uruchomiono w otwartym oknie.
         if trigger == "restored" and self._until_restored.get(key) == rule:
             return True
-        return self._rule_gate_open(rule, now)
+        return self._rule_gate_open(rule, now, rule.get("name") or key)
 
     @staticmethod
     def _is_until_restored(rule: dict) -> bool:
@@ -368,6 +402,9 @@ class RulesEngine:
         trigger: str = "violated", _chain_depth: int = 0,
     ) -> None:
         rule_name = rule.get("name")
+        label = rule_name or rule_key
+        event = "ustanie naruszenia" if trigger == "restored" else "aktywacja"
+        self.motion.trace(label, "start", f"{source} · {zone_or_device_id} · {event}")
         reason = f"reguła ruchu '{rule_name}'" if rule_name else None
         escalation_cfg = rule.get("escalation")
         if escalation_cfg and not (trigger == "restored" and self._is_until_restored(rule)):
@@ -384,12 +421,14 @@ class RulesEngine:
                     "escalation", source=f"{source}:{zone_or_device_id}",
                     detail={"count": len(history), "scene": escalation_cfg["escalated_scene"]},
                 )
+                self.motion.trace(label, "start", f"Eskalacja · scena {escalation_cfg['escalated_scene']}")
                 await self.scenes.run(escalation_cfg["escalated_scene"])
                 history.clear()
                 await self._chain_trigger(rule, trigger, _chain_depth)
                 return
 
         if "scene" in rule:
+            self.motion.trace(label, "start", f"Wywołanie sceny · {rule['scene']}")
             await self.scenes.run(rule["scene"])
             self.history.write_event(
                 "motion", source=f"{source}:{zone_or_device_id}", detail={"scene": rule["scene"]},
@@ -404,11 +443,15 @@ class RulesEngine:
             timer = self._active_timers.get(self._timer_key(system, device))
             if timer and not timer.done():
                 timer.cancel()
+                identity = self.motion.identity(self, system, device)
+                if identity:
+                    self.motion.cancel(identity[0])
 
         if rule.get("action") == "turn_off":
             for target in targets:
                 device, target_system = self._resolve_target(target, rule)
                 await self._set_target_state(target_system, device, False, reason=reason)
+                self.motion.trace(label, "ok", f"{device} · polecenie wyłączenia")
                 logger.info(
                     "Reguła ruchu: %s(%s) -> wyłączenie %s (%s)",
                     source, zone_or_device_id, device, target_system,
@@ -425,6 +468,8 @@ class RulesEngine:
                 device, target_system = self._resolve_target(target, rule)
                 dimmer = target.get("dimmer_level_percent", rule.get("dimmer_level_percent"))
                 await self._set_target_state(target_system, device, trigger != "restored", dimmer, reason=reason)
+                action = "wyłączenia" if trigger == "restored" else "włączenia"
+                self.motion.trace(label, "ok", f"{device} · polecenie {action}")
                 logger.info(
                     "Reguła ruchu: %s(%s) -> %s %s (%s, do ustania naruszenia)",
                     source, zone_or_device_id, "wyłączenie" if trigger == "restored" else "włączenie",
@@ -450,7 +495,7 @@ class RulesEngine:
             dimmer = target.get("dimmer_level_percent", rule.get("dimmer_level_percent"))
             key = self._timer_key(target_system, device)
             self._active_timers[key] = asyncio.create_task(
-                self._run_on_for_duration(target_system, device, duration, dimmer, rule_name)
+                self._run_on_for_duration(target_system, device, duration, dimmer, rule_name, trace_label=label)
             )
         logger.info(
             "Reguła ruchu: %s(%s) -> %d cel(e) na %ss",
@@ -490,6 +535,7 @@ class RulesEngine:
         return None
 
     def supersede_satel_output(self, output_number: int) -> int:
+        self.motion.cancel(f"satel:{output_number}")
         key = ("satel_output", output_number)
         self._target_gen[key] = self._target_gen.get(key, 0) + 1
         return self._target_gen[key]
@@ -574,8 +620,10 @@ class RulesEngine:
 
     async def _run_on_for_duration(
         self, target_system: str, device: str, duration: float, dimmer: int | None, rule_name: str | None,
-        reason: str | None = None,
+        reason: str | None = None, trace_label: str | None = None,
     ) -> None:
+        label = trace_label or rule_name
+        saved = None
         if reason is None:
             reason = f"reguła ruchu '{rule_name}'" if rule_name else None
         if rule_name:
@@ -586,6 +634,8 @@ class RulesEngine:
                 number = self._satel_output_number(target_system, device)
                 generation = self.supersede_satel_output(number) if number is not None else None
                 await self._set_target_state(target_system, device, True, reason=reason, supersede=False)
+                if number is not None and self._target_gen.get(("satel_output", number)) == generation:
+                    saved = self.motion.remember(self, target_system, device, label, duration)
                 await asyncio.sleep(duration)
                 if number is not None and self._target_gen.get(("satel_output", number)) != generation:
                     logger.info(
@@ -595,13 +645,24 @@ class RulesEngine:
                 # HTTP wysyła tylko impuls. Nie rozwiązuj nazwy ponownie po reload_config.
                 if number is not None:
                     await self.satel.set_output(number, False)
+                    self.motion.finish(saved, "ok", "wyłączono po czasie")
             else:
                 async def _on_state_change(is_on: bool, device=device) -> None:
+                    nonlocal saved
+                    if is_on:
+                        saved = self.motion.remember(self, target_system, device, label, duration)
+                    else:
+                        self.motion.finish(saved, "ok", "wyłączono po czasie")
                     await self._apply_tuya_own_state(device, "włączone" if is_on else "wyłączone")
 
                 await self.tuya.turn_on_for_duration(
                     device, duration, dimmer, reason=reason, on_state_change=_on_state_change,
                 )
+                if saved and self.motion.pending.get(saved["target"]) is saved:
+                    self.motion.finish(saved, "error", "brak potwierdzenia wyłączenia")
+        except Exception as exc:
+            self.motion.trace(label, "error", f"{device} · błąd sterowania ({type(exc).__name__})")
+            raise
         finally:
             if rule_name:
                 self._running_targets[rule_name] -= 1
@@ -1115,6 +1176,7 @@ class RulesEngine:
         self._location_cfg = new_config.raw.get("location")
 
         self.tuya = _build_tuya_controller(new_config.tuya)
+        self.tuya.on_timer_cancel = lambda name: self.motion.cancel(f"tuya:{name}")
 
         self.satel.monitored_zones = new_config.satel.get("monitored_zones", {})
         self.satel.monitored_outputs = new_config.satel.get("monitored_outputs", {})
@@ -1440,6 +1502,8 @@ class RulesEngine:
     async def _on_satel_output_change(self, status: dict) -> None:
         output_name_by_number = {v: k for k, v in self.satel.monitored_outputs.items()}
         for output_number, active in status.items():
+            if not active:
+                self.motion.observed_off(f"satel:{output_number}")
             previous = self._output_last.get(output_number)
             self._output_last[output_number] = bool(active)
             if (previous is not None and previous != bool(active)
@@ -1530,6 +1594,7 @@ class RulesEngine:
         self.history.write_event("system", detail={"message": "Bridge uruchomiony"})
         asyncio.create_task(self._stale_check_loop())
         asyncio.create_task(self._heartbeat_loop())
+        self.motion.restore(self)
         self.flow_engine.start()
 
         self._seed_satel_status_labels()
