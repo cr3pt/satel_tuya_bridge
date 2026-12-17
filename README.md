@@ -587,18 +587,14 @@ docker compose --profile broker up -d mosquitto
 ```
 
 W obu przypadkach broker nasłuchuje na porcie `1883` bez hasła/TLS.
-Wariant Docker wystawia port tylko na `127.0.0.1` - bridge (sieć hosta)
-i `ebusd` na tym samym komputerze łączą się bez zmian, a inne urządzenia w
-LAN nie mają dostępu. To ważne: przez tematy `.../set` (discovery Home
-Assistanta) da się sterować wyjściami Satel i urządzeniami Tuya, więc
-otwarty broker bez hasła pozwalałby na to każdemu w sieci. Bridge nie
-obsługuje jeszcze logowania do brokera MQTT, więc jeśli broker musi być
-osiągalny z innego komputera (np. Home Assistant na osobnym serwerze),
-zmień mapowanie portu na `1883:1883` tylko razem z regułą zapory
-(np. `ufw allow from <IP_HA> to any port 1883`), która wpuszcza wyłącznie
-ten jeden zaufany adres.
-Broker z `apt` (Debian/Ubuntu, Mosquitto 2.x) bez dodatkowej konfiguracji
-i tak słucha tylko na `localhost`. Sam `ebusd` (fizyczne
+Wariant Docker słucha w całej sieci lokalnej, bo urządzenia z LAN
+(ebusd, wmbusmeters, ESP itd.) wysyłają do niego dane. Przez tematy
+`.../set` (discovery Home Assistanta) da się sterować wyjściami Satel i
+urządzeniami Tuya, dlatego portu `1883` nie wolno przekierowywać na
+routerze do internetu. Broker z `apt` (Debian/Ubuntu, Mosquitto 2.x) bez
+dodatkowej konfiguracji słucha tylko na `localhost` - żeby przyjmował
+dane z LAN, dodaj w `/etc/mosquitto/conf.d/lan.conf` linie
+`listener 1883` i `allow_anonymous true`. Sam `ebusd` (fizyczne
 podłączenie do magistrali eBUS kotła) konfigurujesz niezależnie od tego
 wyboru - patrz sekcja "eBUS / ebusd" niżej.
 
