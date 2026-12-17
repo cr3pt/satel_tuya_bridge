@@ -54,12 +54,10 @@ services:
     container_name: satel-tuya-mosquitto
     profiles: ["broker"]
     ports:
-      # Broker bez hasła - domyślnie dostępny tylko lokalnie (bridge działa w
-      # network_mode: host i łączy się z 127.0.0.1:1883). Każdy, kto dosięgnie
-      # brokera, może sterować wyjściami Satel/Tuya przez tematy .../set.
-      # Udostępnienie w LAN ("1883:1883") tylko z zaporą wpuszczającą
-      # zaufane adresy - patrz README, sekcja o brokerze MQTT.
-      - "127.0.0.1:1883:1883"
+      # Broker słucha w sieci lokalnej - urządzenia z LAN (ebusd, wmbusmeters,
+      # ESP itd.) wysyłają do niego dane. Broker jest bez hasła, więc port
+      # 1883 nie może być przekierowany na routerze do internetu.
+      - "1883:1883"
     volumes:
       - ./docker/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
       - ./data/mosquitto-data:/mosquitto/data
