@@ -12,7 +12,33 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import pytest
 
+from tests import offline
+
+_network_patches = pytest.MonkeyPatch()
+offline.install(_network_patches)
+
 from bridge.history_store import HistoryStore
+
+
+@pytest.fixture(scope="session", autouse=True)
+def offline_homekit():
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr("pyhap.util.get_local_address", lambda: "127.0.0.1")
+        yield
+
+
+def pytest_unconfigure(config):
+    _network_patches.undo()
+
+
+def pytest_sessionfinish(session, exitstatus):
+    if offline.blocked:
+        reporter = session.config.pluginmanager.get_plugin("terminalreporter")
+        if reporter:
+            reporter.write_sep("=", "Blocked external network operations")
+            for message in sorted(set(offline.blocked)):
+                reporter.write_line(message)
+        session.exitstatus = pytest.ExitCode.TESTS_FAILED
 
 
 @pytest.fixture
