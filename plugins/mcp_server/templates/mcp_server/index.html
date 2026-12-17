@@ -114,6 +114,10 @@
 </div>
 
 <script>
+function escapeHtml(s) {
+  return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
 async function authorizedFetch(url, options = {}) {
   const resp = await fetch(url, options);
   if (resp.status === 401) {
@@ -197,7 +201,7 @@ async function loadInfo() {
     },
   }, null, 2);
   const toolsList = document.getElementById('toolsList');
-  toolsList.innerHTML = (data.tools || []).map(name => `<span class="tool-chip">${name}</span>`).join('');
+  toolsList.innerHTML = (data.tools || []).map(name => `<span class="tool-chip">${escapeHtml(name)}</span>`).join('');
 }
 loadInfo();
 </script>

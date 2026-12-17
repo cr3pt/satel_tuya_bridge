@@ -556,9 +556,8 @@ function statusCardClass(category, value) {
 }
 
 function escapeHtml(s) {
-  const d = document.createElement('div');
-  d.textContent = s;
-  return d.innerHTML;
+  // Escapuje też cudzysłowy - wynik trafia także do atrybutów (value="...", data-*=...).
+  return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 }
 
 function statusCardTypeInfo(category, label) {
@@ -732,8 +731,8 @@ async function loadPartitionControls() {
     const state = stateByLabel[name] || 'nieznany';
     return `
     <label class="partition-item">
-      <input type="checkbox" class="partition-checkbox" value="${number}" checked>
-      ${name} <span class="p-state ${state}">${state}</span>
+      <input type="checkbox" class="partition-checkbox" value="${escapeHtml(number)}" checked>
+      ${escapeHtml(name)} <span class="p-state ${escapeHtml(state)}">${escapeHtml(state)}</span>
     </label>`;
   }).join('') + `
     <div class="arm-buttons">
@@ -808,8 +807,8 @@ async function loadVirtualInputs() {
   }
   el.innerHTML = names.map(name => `
     <div class="status-card">
-      <div class="label">${name}</div>
-      <button type="button" class="secondary vi-trigger-btn" data-name="${name}" style="margin-top: 6px; width: 100%;">▶ Aktywuj</button>
+      <div class="label">${escapeHtml(name)}</div>
+      <button type="button" class="secondary vi-trigger-btn" data-name="${escapeHtml(name)}" style="margin-top: 6px; width: 100%;">▶ Aktywuj</button>
     </div>
   `).join('');
   el.querySelectorAll('.vi-trigger-btn').forEach(btn => {

@@ -586,9 +586,19 @@ w Dockerze" niżej), profil `broker` w `docker-compose.yml`:
 docker compose --profile broker up -d mosquitto
 ```
 
-W obu przypadkach broker nasłuchuje na porcie `1883` bez hasła/TLS -
-wystarczające w zaufanej sieci domowej (ten sam kompromis co reszta
-panelu, patrz sekcja "Bezpieczeństwo panelu"). Sam `ebusd` (fizyczne
+W obu przypadkach broker nasłuchuje na porcie `1883` bez hasła/TLS.
+Wariant Docker wystawia port tylko na `127.0.0.1` - bridge (sieć hosta)
+i `ebusd` na tym samym komputerze łączą się bez zmian, a inne urządzenia w
+LAN nie mają dostępu. To ważne: przez tematy `.../set` (discovery Home
+Assistanta) da się sterować wyjściami Satel i urządzeniami Tuya, więc
+otwarty broker bez hasła pozwalałby na to każdemu w sieci. Bridge nie
+obsługuje jeszcze logowania do brokera MQTT, więc jeśli broker musi być
+osiągalny z innego komputera (np. Home Assistant na osobnym serwerze),
+zmień mapowanie portu na `1883:1883` tylko razem z regułą zapory
+(np. `ufw allow from <IP_HA> to any port 1883`), która wpuszcza wyłącznie
+ten jeden zaufany adres.
+Broker z `apt` (Debian/Ubuntu, Mosquitto 2.x) bez dodatkowej konfiguracji
+i tak słucha tylko na `localhost`. Sam `ebusd` (fizyczne
 podłączenie do magistrali eBUS kotła) konfigurujesz niezależnie od tego
 wyboru - patrz sekcja "eBUS / ebusd" niżej.
 
@@ -1457,6 +1467,26 @@ _require_login_for_settings_and_control` - jeden globalny hook
 endpointy dodane w nowych wtyczkach, bez pamiętania o dopisaniu ich do
 jakiejkolwiek listy. Próba wejścia na chronioną STRONĘ bez sesji
 przekierowuje na `/login?next=...`; chronione API zwraca `401`.
+
+#### Dodatkowe zabezpieczenia panelu
+
+- **Ochrona przed CSRF** (`_reject_cross_site_writes`): żądania
+  zmieniające stan (POST/PUT/PATCH/DELETE) wysłane przez przeglądarkę z
+  innej strony albo z innego portu/hosta (`Sec-Fetch-Site: cross-site` /
+  `same-site`) dostają `403`. Bez tego złośliwa strona otwarta w tej samej
+  przeglądarce mogłaby, korzystając z zapamiętanego Basic Auth, np.
+  rozbroić alarm. Klienci spoza przeglądarki (curl, MCP z tokenem
+  `Bearer`) działają bez zmian.
+- **Ciasteczko sesji**: `HttpOnly`, `SameSite=Lax`, a przy HTTPS (np. za
+  reverse proxy) także `Secure`.
+- **Logowanie**: czas odpowiedzi jest taki sam dla nieistniejącego konta
+  i złego hasła (nie da się zgadywać nazw kont), a lista adresów IP z
+  nieudanymi próbami ma limit, więc nie rozrasta się w nieskończoność.
+- **Import kopii .zip**: limit 50 plików i 20 MB po rozpakowaniu
+  (ochrona przed "bombą zip").
+- **Escapowanie HTML** w interfejsie obejmuje też cudzysłowy - nazwy z
+  urządzeń w sieci (ESPHome, Tuya, SmartThings itd.) nie mogą wstrzyknąć
+  skryptu do panelu.
 
 #### Konfiguracja konta administratora (nazwa użytkownika + hasło)
 

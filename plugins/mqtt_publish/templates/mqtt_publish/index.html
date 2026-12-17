@@ -310,9 +310,8 @@ document.getElementById('saveTopicsBtn').addEventListener('click', async () => {
 });
 
 function escapeHtml(s) {
-  const d = document.createElement('div');
-  d.textContent = s;
-  return d.innerHTML;
+  // Escapuje też cudzysłowy - wynik trafia także do atrybutów (value="...", data-*=...).
+  return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 }
 
 function formatTs(ts) {

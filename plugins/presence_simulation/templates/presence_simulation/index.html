@@ -96,6 +96,10 @@
 </div>
 
 <script>
+function escapeHtml(s) {
+  return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
 async function authorizedFetch(url, options = {}) {
   const resp = await fetch(url, options);
   if (resp.status === 401) {
@@ -174,7 +178,7 @@ async function loadSummary() {
     el.textContent = 'Żadne urządzenie nie jest jeszcze wybrane do symulacji.';
     return;
   }
-  el.innerHTML = devices.map(d => `<span class="device-chip">${d}</span>`).join('');
+  el.innerHTML = devices.map(d => `<span class="device-chip">${escapeHtml(d)}</span>`).join('');
 }
 loadSummary();
 </script>
