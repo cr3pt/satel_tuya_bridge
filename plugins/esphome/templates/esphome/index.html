@@ -144,9 +144,14 @@
 
 <script>
 function escapeHtml(s) {
-  const d = document.createElement('div');
-  d.textContent = s;
-  return d.innerHTML;
+  // Escapuje też cudzysłowy - wynik trafia także do atrybutów (value="...", data-*=...).
+  return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
+// Argument JS wstawiany do atrybutu onclick - nazwy encji pochodzą z urządzeń
+// ESPHome w sieci, więc muszą być bezpiecznie zakodowane (JSON + encje HTML).
+function jsArg(v) {
+  return escapeHtml(JSON.stringify(String(v ?? '')));
 }
 
 async function authorizedFetch(url, options = {}) {
@@ -343,12 +348,12 @@ async function sendControl(device, objectId, action, extra) {
 function renderEntityControl(device, entity) {
   const kind = CONTROLLABLE_KINDS[entity.kind];
   if (kind === 'button') {
-    return `<button type="button" class="ctrl-btn" onclick="sendControl('${device}','${entity.object_id}','button')">▶ Naciśnij</button>`;
+    return `<button type="button" class="ctrl-btn" onclick="sendControl(${jsArg(device)},${jsArg(entity.object_id)},'button')">▶ Naciśnij</button>`;
   }
   if (kind === 'switch' || kind === 'light') {
     const isOn = entity.value === 'włączone' || entity.value === 'True' || entity.value === 'true';
-    return `<button type="button" class="ctrl-btn secondary" onclick="sendControl('${device}','${entity.object_id}','${kind}',{state:true})">Wł</button>
-            <button type="button" class="ctrl-btn secondary" onclick="sendControl('${device}','${entity.object_id}','${kind}',{state:false})">Wył</button>`;
+    return `<button type="button" class="ctrl-btn secondary" onclick="sendControl(${jsArg(device)},${jsArg(entity.object_id)},${jsArg(kind)},{state:true})">Wł</button>
+            <button type="button" class="ctrl-btn secondary" onclick="sendControl(${jsArg(device)},${jsArg(entity.object_id)},${jsArg(kind)},{state:false})">Wył</button>`;
   }
   return '';
 }
@@ -372,7 +377,7 @@ function renderEnergyToggle(device, entity) {
   if (entity.kind !== 'SensorInfo') return '';
   const checked = entity.is_energy_meter ? 'checked' : '';
   return `<label style="display:flex; align-items:center; gap:6px; font-size:12px; cursor:pointer;" title="Oznacz jako licznik energii - będzie widoczny do wyboru w 💰 Koszty energii">
-    <input type="checkbox" ${checked} onchange="toggleEnergyMeter(this,'${device}','${entity.object_id}')">
+    <input type="checkbox" ${checked} onchange="toggleEnergyMeter(this,${jsArg(device)},${jsArg(entity.object_id)})">
     ⚡</label>`;
 }
 

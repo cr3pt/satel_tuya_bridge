@@ -1748,3 +1748,67 @@ class TestNavPluginLinks:
         html = await resp.get_data(as_text=True)
         assert 'href="/plugins/energy_cost"' in html
         assert html.index("Ogólne") < html.index(">Koszty<")
+
+
+class TestImportZipLimits:
+
+    async def test_import_rejects_zip_bomb(self, client, monkeypatch):
+        import dashboard.app as app_module
+        monkeypatch.setattr(app_module, "_IMPORT_ZIP_MAX_BYTES", 1024)
+        resp = (await client.post(
+            "/api/config/import-zip",
+            files={"file": FileStorage(
+                stream=io.BytesIO(_zip_bytes({"config.yaml": "a: " + "x" * 5000})), filename="backup.zip")},
+            headers=_basic_auth_header("test_haslo_123"),
+        ))
+        assert resp.status_code == 400
+        assert "zbyt duże" in (await resp.get_json())["error"]
+
+    async def test_import_rejects_too_many_files(self, client, monkeypatch):
+        import dashboard.app as app_module
+        monkeypatch.setattr(app_module, "_IMPORT_ZIP_MAX_FILES", 2)
+        resp = (await client.post(
+            "/api/config/import-zip",
+            files={"file": FileStorage(
+                stream=io.BytesIO(_zip_bytes({f"f{i}.yaml": "a: 1" for i in range(3)})), filename="backup.zip")},
+            headers=_basic_auth_header("test_haslo_123"),
+        ))
+        assert resp.status_code == 400
+
+
+class TestCsrfProtection:
+
+    @pytest.mark.parametrize("site", ["cross-site", "same-site"])
+    async def test_cross_site_post_rejected_even_with_valid_basic_auth(self, client, site):
+        resp = await client.post(
+            "/api/logout",
+            headers={**_basic_auth_header("test_haslo_123"), "Sec-Fetch-Site": site},
+        )
+        assert resp.status_code == 403
+        assert "CSRF" in (await resp.get_json())["error"]
+
+    async def test_cross_site_login_rejected(self, client):
+        resp = await client.post(
+            "/api/login", json={"username": "admin", "password": "test_haslo_123"},
+            headers={"Sec-Fetch-Site": "cross-site"},
+        )
+        assert resp.status_code == 403
+
+    @pytest.mark.parametrize("site", ["same-origin", "none", None])
+    async def test_same_origin_and_non_browser_post_allowed(self, client, site):
+        headers = {"Sec-Fetch-Site": site} if site else {}
+        resp = await client.post(
+            "/api/login", json={"username": "admin", "password": "test_haslo_123"}, headers=headers,
+        )
+        assert resp.status_code == 200
+
+    async def test_cross_site_get_is_not_blocked(self, client):
+        resp = await client.get("/api/auth/status", headers={"Sec-Fetch-Site": "cross-site"})
+        assert resp.status_code == 200
+
+    async def test_session_cookie_is_httponly_and_not_secure_over_http(self, client):
+        resp = await client.post("/api/login", json={"username": "admin", "password": "test_haslo_123"})
+        cookie = resp.headers.get("Set-Cookie", "")
+        assert "HttpOnly" in cookie
+        assert "SameSite=Lax" in cookie
+        assert "Secure" not in cookie

@@ -10,13 +10,26 @@ import time
 
 import itsdangerous
 from quart import jsonify, request
-from werkzeug.security import check_password_hash
+from werkzeug.security import check_password_hash, generate_password_hash
 
 logger = logging.getLogger("bridge.dashboard_auth")
 
 SESSION_COOKIE_NAME = "stb_session"
 SESSION_TTL_SECONDS = 12 * 3600
 _SESSION_SALT = "stb-session-v1"
+# Limit liczby śledzonych adresów IP z nieudanymi logowaniami - chroni przed
+# rozrostem pamięci, gdy ktoś zasypuje panel próbami z wielu adresów.
+_MAX_TRACKED_IPS = 10_000
+# Hash porównywany, gdy użytkownik nie istnieje - czas odpowiedzi jest wtedy
+# taki sam jak przy złym haśle, więc nie da się po nim odgadnąć nazw kont.
+_DUMMY_PASSWORD_HASH = generate_password_hash("stb-dummy-password-never-valid")
+
+
+def _verify_user_password(user: dict | None, password: str) -> bool:
+    if user is None or not password:
+        check_password_hash(_DUMMY_PASSWORD_HASH, password or "")
+        return False
+    return check_password_hash(user["password_hash"], password)
 
 
 def _password_fingerprint(password_hash: str) -> str:
@@ -52,6 +65,13 @@ class AuthGuard:
         return len(attempts) >= self.max_attempts
 
     def _record_failure(self, ip: str) -> None:
+        if ip not in self._failed_attempts and len(self._failed_attempts) >= _MAX_TRACKED_IPS:
+            cutoff = time.time() - self.lockout_seconds
+            for key in [k for k, v in self._failed_attempts.items() if not v or v[-1] < cutoff]:
+                del self._failed_attempts[key]
+            if len(self._failed_attempts) >= _MAX_TRACKED_IPS:
+                oldest = min(self._failed_attempts, key=lambda k: self._failed_attempts[k][-1])
+                del self._failed_attempts[oldest]
         self._failed_attempts.setdefault(ip, []).append(time.time())
 
     def _record_success(self, ip: str) -> None:
@@ -71,7 +91,7 @@ class AuthGuard:
             return False, f"Zbyt wiele nieudanych prób - spróbuj ponownie za maks. {self.lockout_seconds}s"
 
         user = self.config_store.get_user_by_username(username)
-        if user is None or not password or not check_password_hash(user["password_hash"], password):
+        if not _verify_user_password(user, password):
             self._record_failure(ip)
             logger.warning("Nieudana próba logowania z %s", ip)
             return False, "Nieprawidłowa nazwa użytkownika lub hasło"
@@ -155,7 +175,7 @@ class AuthGuard:
             return False, "Wymagana autoryzacja"
 
         user = self.config_store.get_user_by_username(auth.username)
-        if user is None or not check_password_hash(user["password_hash"], auth.password):
+        if not _verify_user_password(user, auth.password):
             self._record_failure(ip)
             logger.warning("Nieudana próba logowania z %s", ip)
             return False, "Nieprawidłowa nazwa użytkownika lub hasło"

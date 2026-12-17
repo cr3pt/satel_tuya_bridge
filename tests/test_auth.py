@@ -343,3 +343,24 @@ class TestUpdateConfig:
         with patch("dashboard.auth.request", _fake_request(None, ip="127.0.0.1")):
             ok, _ = guard.check_password("inny", "haslo123")
         assert ok is True
+
+
+class TestHardening:
+
+    def test_unknown_user_still_runs_password_hash_check(self, store):
+        # Brak konta nie może skracać czasu odpowiedzi (enumeracja nazw kont).
+        guard = AuthGuard(store, None)
+        with patch("dashboard.auth.request", _fake_request(None)), \
+                patch("dashboard.auth.check_password_hash", return_value=False) as checker:
+            ok, _ = guard.check_password("nie_ma_takiego", "cokolwiek")
+        assert ok is False
+        assert checker.call_count == 1
+
+    def test_failed_attempts_tracking_is_bounded(self, store, monkeypatch):
+        import dashboard.auth as auth_module
+        monkeypatch.setattr(auth_module, "_MAX_TRACKED_IPS", 5)
+        guard = AuthGuard(store, None)
+        for i in range(20):
+            guard._record_failure(f"10.0.0.{i}")
+        assert len(guard._failed_attempts) <= 5
+        assert "10.0.0.19" in guard._failed_attempts

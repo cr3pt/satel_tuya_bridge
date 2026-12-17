@@ -219,6 +219,42 @@ def _is_public_path(path: str) -> bool:
     return False
 
 
+def _set_session_cookie(resp, token: str) -> None:
+    # Secure tylko przy HTTPS (np. za reverse proxy z X-Forwarded-Proto przez
+    # ProxyFix/hypercorn) - przy zwykłym HTTP w LAN przeglądarka odrzuciłaby
+    # ciasteczko z flagą Secure i nie dałoby się zalogować.
+    resp.set_cookie(
+        SESSION_COOKIE_NAME, token, max_age=SESSION_TTL_SECONDS,
+        httponly=True, samesite="Lax", secure=request.scheme == "https",
+    )
+
+
+_UNSAFE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
+
+
+@app.before_request
+async def _reject_cross_site_writes():
+    """Ochrona przed CSRF dla akcji zmieniających stan.
+
+    Przeglądarki dołączają do żądań nagłówek Sec-Fetch-Site. Żądanie z innej
+    strony (cross-site) albo z innego portu/hosta w tej samej sieci
+    (same-site) mogłoby - przy zapamiętanym w przeglądarce Basic Auth -
+    np. rozbroić alarm bez wiedzy użytkownika. Dopuszczamy tylko żądania z
+    tego samego pochodzenia (same-origin), wpisane ręcznie (none) oraz
+    klientów spoza przeglądarki (brak nagłówka, np. curl, MCP z tokenem).
+    """
+    if request.method not in _UNSAFE_METHODS:
+        return
+    if request.headers.get("Authorization", "").startswith("Bearer "):
+        return
+    site = request.headers.get("Sec-Fetch-Site", "").strip().lower()
+    if site in ("", "same-origin", "none"):
+        return
+    logger.warning("Odrzucono żądanie %s %s z innej strony (Sec-Fetch-Site: %s)",
+                   request.method, request.path, site)
+    return jsonify({"error": "Odrzucono żądanie wysłane z innej strony (ochrona CSRF)"}), 403
+
+
 @app.before_request
 async def _require_login_for_settings_and_control():
     if request.endpoint is None:
@@ -285,7 +321,7 @@ async def api_login():
 
     token = auth_guard.create_session(username)
     resp = jsonify({"message": "Zalogowano"})
-    resp.set_cookie(SESSION_COOKIE_NAME, token, max_age=SESSION_TTL_SECONDS, httponly=True, samesite="Lax")
+    _set_session_cookie(resp, token)
     return resp
 
 
@@ -505,7 +541,7 @@ async def api_setup_save():
         ],
     })
     token = auth_guard.create_session(config_dict["dashboard"]["auth"]["username"])
-    resp.set_cookie(SESSION_COOKIE_NAME, token, max_age=SESSION_TTL_SECONDS, httponly=True, samesite="Lax")
+    _set_session_cookie(resp, token)
     return resp
 
 
@@ -612,6 +648,10 @@ async def api_config_export_zip():
     return await send_file(buf, mimetype="application/zip", as_attachment=True, attachment_filename=download_name)
 
 
+_IMPORT_ZIP_MAX_FILES = 50
+_IMPORT_ZIP_MAX_BYTES = 20 * 1024 * 1024
+
+
 @app.route("/api/config/import-zip", methods=["POST"])
 @require_auth()
 async def api_config_import_zip():
@@ -621,13 +661,30 @@ async def api_config_import_zip():
 
     try:
         with zipfile.ZipFile(io.BytesIO(uploaded.read())) as zf:
-            files = {
-                name: zf.read(name).decode("utf-8")
-                for name in zf.namelist()
-                if name.endswith(".yaml") and not name.endswith("/")
-            }
+            members = [
+                info for info in zf.infolist()
+                if info.filename.endswith(".yaml") and not info.is_dir()
+            ]
+            # Ochrona przed "bombą zip" - kilka KB archiwum potrafi rozpakować
+            # się do gigabajtów i zabić proces panelu.
+            if len(members) > _IMPORT_ZIP_MAX_FILES or sum(i.file_size for i in members) > _IMPORT_ZIP_MAX_BYTES:
+                return jsonify({"error": "Archiwum jest zbyt duże (limit: "
+                                         f"{_IMPORT_ZIP_MAX_FILES} plików, {_IMPORT_ZIP_MAX_BYTES // 1024 // 1024} MB po rozpakowaniu)"}), 400
+            files = {}
+            remaining = _IMPORT_ZIP_MAX_BYTES
+            for info in members:
+                # Nie ufamy rozmiarom z nagłówka archiwum - liczymy faktycznie
+                # rozpakowane bajty, łącznie dla wszystkich plików.
+                with zf.open(info) as fh:
+                    data = fh.read(remaining + 1)
+                remaining -= len(data)
+                if remaining < 0:
+                    return jsonify({"error": "Archiwum jest zbyt duże po rozpakowaniu"}), 400
+                files[info.filename] = data.decode("utf-8")
     except zipfile.BadZipFile:
         return jsonify({"error": "Przesłany plik nie jest poprawnym archiwum .zip"}), 400
+    except UnicodeDecodeError:
+        return jsonify({"error": "Pliki .yaml w archiwum muszą być zapisane w UTF-8"}), 400
 
     try:
         imported = config_store.import_yaml_bundle_validated(files)
