@@ -18,6 +18,8 @@ a na końcu pakuje to do jednego archiwum `ebusd_collect_RRRRMMDD_GGMMSS.tar.gz`
 | `ebusd.log` | log ebusd z czasu zbierania, z surowym ruchem z magistrali |
 | `mqtt.log` | (opcjonalnie) wszystkie tematy `ebusd/#` z MQTT ze znacznikami czasu |
 | `markers.tsv` | Twoje notatki z godziną (co zmieniłeś na panelu) |
+| `collect.log` | log samego skryptu: ostrzeżenia, błędy i podsumowanie na końcu |
+| `signal.tsv` | (gdy były) utraty i powroty sygnału z magistrali lub połączenia z ebusd |
 | `meta.txt`, `state.txt`, `log_levels.txt`, `ended_at.txt` | parametry zbierania |
 
 ## Szybki start
@@ -84,11 +86,26 @@ nohup sudo tools/ebusd_collect.sh -d 2d -o ~/ebusd_dane > ~/ebusd_collect.out 2>
 | `-s`, `--snapshot` | co ile zrzuty `find`/`grab` (`0` = wyłącz) | `15m` |
 | `-m`, `--mqtt` | `HOST[:PORT]` brokera do nagrania `ebusd/#` | – |
 | `--mqtt-prefix` | prefiks tematów ebusd | `ebusd` |
+| `-f`, `--force` | zbieraj mimo braku sygnału z magistrali | – |
 
 `--raw messages` loguje każdy kompletny telegram i w zupełności wystarcza
 do dekodowania. `--raw bytes` loguje każdy bajt osobno (odpowiednik
 `--lograwdata=bytes`): to setki MB na dobę, więc używaj go tylko przez
 kilkanaście minut przy konkretnym problemie.
+
+## Gdy danych nie ma
+
+- **ebusd nie odpowiada** albo zwraca błąd: skrypt od razu kończy się
+  komunikatem `BŁĄD` i nie tworzy archiwum.
+- **Brak sygnału z magistrali** (`no signal`, np. odpięty adapter): skrypt
+  przerywa na starcie, żeby nie powstało puste archiwum. `--force` wymusza
+  zbieranie.
+- **Utrata sygnału w trakcie**: co minutę skrypt sprawdza `state` i zapisuje
+  każdą przerwę (oraz powrót) w `collect.log` i `signal.tsv`.
+- **Na końcu** skrypt wypisuje podsumowanie i zapisuje je w `collect.log`:
+  pusty `ebusd.log`, brak telegramów, pusty `grab`, polecenia zakończone `ERR`,
+  przerwy w sygnale, brak znaczników. `Podsumowanie: bez problemów` oznacza,
+  że dane są kompletne.
 
 ## Co dalej
 
