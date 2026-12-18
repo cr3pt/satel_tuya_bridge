@@ -7,7 +7,9 @@
 # jednego archiwum .tar.gz. Instrukcja: tools/EBUSD_COLLECT.md
 #
 #   tools/ebusd_collect.sh [opcje]          - zbieranie
+#   tools/ebusd_collect.sh -b [opcje]       - zbieranie w tle (można się wylogować)
 #   tools/ebusd_collect.sh mark "tekst"     - znacznik zdarzenia (z innego terminala)
+#   tools/ebusd_collect.sh status | stop    - stan / zakończenie zbierania w tle
 
 set -u
 set -o pipefail
@@ -27,7 +29,9 @@ MQTT_HOST=""
 MQTT_PORT="1883"
 MQTT_PREFIX="ebusd"
 CMD_TIMEOUT=30
-STATE_FILE="${XDG_RUNTIME_DIR:-/tmp}/ebusd_collect.current"
+# Nie w XDG_RUNTIME_DIR: systemd usuwa go po wylogowaniu, a zbieranie w tle trwa dalej.
+STATE_FILE="${EBUSD_COLLECT_STATE_DIR:-/tmp}/ebusd_collect.current"
+BACKGROUND=0
 MQTT_IMAGE="eclipse-mosquitto:2"
 MQTT_CONTAINER=""
 FORCE=0
@@ -38,6 +42,7 @@ usage() {
   cat <<'EOF'
 Użycie: tools/ebusd_collect.sh [opcje]
         tools/ebusd_collect.sh mark "co zmieniłeś na panelu"
+        tools/ebusd_collect.sh status | stop
 
 Opcje:
   -H, --host HOST         host ebusd (domyślnie 127.0.0.1)
@@ -52,12 +57,15 @@ Opcje:
   -s, --snapshot CZAS     co ile zrzucać wartości i nieznane komunikaty (domyślnie 15m, 0 = wyłącz)
   -m, --mqtt HOST[:PORT]  dodatkowo nagrywaj tematy MQTT ebusd (mosquitto_sub albo Docker)
       --mqtt-prefix P     prefiks tematów ebusd w MQTT (domyślnie ebusd)
+  -b, --background        uruchom w tle i wróć do konsoli (sesję SSH można zamknąć)
   -f, --force             zbieraj mimo braku sygnału z magistrali (no signal)
   -h, --help              ta pomoc
 
 W trakcie zbierania wpisz w terminalu notatkę i naciśnij Enter, żeby dodać
 znacznik czasu (np. "CWU 50->55"). Z innego terminala: ./ebusd_collect.sh mark "tekst".
 Ctrl+C kończy wcześniej - archiwum i tak zostanie utworzone.
+W tle: status pokazuje postęp, stop kończy i pakuje archiwum.
+Uruchomione przez sudo - mark/status/stop też wywołuj przez sudo.
 EOF
 }
 
@@ -88,19 +96,51 @@ add_marker() {
   printf '%s\t%s\n' "$(date '+%Y-%m-%dT%H:%M:%S%z')" "$*" >>"$dir/markers.tsv"
 }
 
-# --- podkomenda "mark" ------------------------------------------------------
-if [[ "${1:-}" == "mark" ]]; then
-  shift
-  [[ $# -gt 0 ]] || die "podaj treść znacznika, np. mark \"CWU 50->55\""
-  [[ -r "$STATE_FILE" ]] || die "nie widzę trwającego zbierania ($STATE_FILE)"
-  dir="$(cat "$STATE_FILE")"
-  [[ -d "$dir" ]] || die "katalog zbierania $dir nie istnieje"
-  add_marker "$dir" "$*"
-  log "Znacznik zapisany w $dir/markers.tsv"
-  exit 0
-fi
+# Plik stanu: linia 1 - katalog zbierania, linia 2 - PID procesu.
+running_pid() {
+  local pid
+  [[ -r "$STATE_FILE" ]] || return 1
+  pid="$(sed -n 2p "$STATE_FILE")"
+  [[ "$pid" =~ ^[0-9]+$ ]] && kill -0 "$pid" 2>/dev/null && echo "$pid"
+}
+
+# --- podkomendy mark / status / stop ----------------------------------------
+case "${1:-}" in
+  mark)
+    shift
+    [[ $# -gt 0 ]] || die "podaj treść znacznika, np. mark \"CWU 50->55\""
+    [[ -r "$STATE_FILE" ]] || die "nie widzę trwającego zbierania ($STATE_FILE)"
+    dir="$(sed -n 1p "$STATE_FILE")"
+    [[ -d "$dir" ]] || die "katalog zbierania $dir nie istnieje"
+    add_marker "$dir" "$*" 2>/dev/null || die "nie mogę zapisać do $dir/markers.tsv (zbieranie przez sudo? użyj sudo)"
+    log "Znacznik zapisany w $dir/markers.tsv"
+    exit 0 ;;
+  status)
+    [[ -r "$STATE_FILE" ]] || { log "Nie trwa żadne zbieranie."; exit 1; }
+    dir="$(sed -n 1p "$STATE_FILE")"
+    if pid="$(running_pid)"; then
+      log "Zbieranie trwa (PID $pid), katalog: $dir"
+      [[ -f "$dir/meta.txt" ]] && grep -E '^(start|czas):' "$dir/meta.txt" >&2
+      [[ -f "$dir/ebusd.log" ]] && log "ebusd.log: $(du -h "$dir/ebusd.log" | cut -f1)"
+      log "Znaczniki: $(wc -l <"$dir/markers.tsv" 2>/dev/null || echo 0)"
+      [[ -f "$dir/collect.log" ]] && { log "Ostatnie wpisy collect.log:"; tail -n 5 "$dir/collect.log" >&2; }
+      exit 0
+    fi
+    log "Proces zbierania nie działa (plik stanu został po przerwanym zbieraniu): $dir"
+    exit 1 ;;
+  stop)
+    pid="$(running_pid)" || die "nie trwa żadne zbieranie w tle"
+    dir="$(sed -n 1p "$STATE_FILE")"
+    kill -TERM "$pid" 2>/dev/null || die "nie mogę zatrzymać PID $pid (zbieranie przez sudo? użyj sudo)"
+    log "Kończę zbieranie (PID $pid), pakowanie może potrwać chwilę..."
+    for _ in $(seq 1 120); do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
+    if kill -0 "$pid" 2>/dev/null; then die "proces $pid wciąż działa - sprawdź $dir/collect.log"; fi
+    [[ -f "$dir.tar.gz" ]] && log "Gotowe: $dir.tar.gz" || log "Brak archiwum - sprawdź $dir/collect.log"
+    exit 0 ;;
+esac
 
 # --- argumenty --------------------------------------------------------------
+ORIG_ARGS=("$@")
 while [[ $# -gt 0 ]]; do
   case "$1" in
     -H|--host) HOST="${2:?}"; shift 2 ;;
@@ -115,6 +155,7 @@ while [[ $# -gt 0 ]]; do
     -m|--mqtt) MQTT_HOST="${2:?}"; shift 2 ;;
     --mqtt-prefix) MQTT_PREFIX="${2:?}"; shift 2 ;;
     -f|--force) FORCE=1; shift ;;
+    -b|--background) BACKGROUND=1; shift ;;
     -h|--help) usage; exit 0 ;;
     *) usage >&2; die "nieznana opcja: $1" ;;
   esac
@@ -125,6 +166,36 @@ SNAPSHOT_S="$(to_seconds "$SNAPSHOT_EVERY")" || die "zły format czasu: $SNAPSHO
 [[ "$PORT" =~ ^[0-9]+$ ]] || die "zły port: $PORT"
 case "$RAW_MODE" in messages|bytes|off) ;; *) die "--raw: messages, bytes albo off" ;; esac
 if [[ "$MQTT_HOST" == *:* ]]; then MQTT_PORT="${MQTT_HOST##*:}"; MQTT_HOST="${MQTT_HOST%:*}"; fi
+
+if pid="$(running_pid)"; then
+  die "zbieranie już trwa (PID $pid, $(sed -n 1p "$STATE_FILE")) - najpierw: $0 stop"
+fi
+
+# --- start w tle ------------------------------------------------------------
+# Uruchamia ten sam skrypt bez -b w osobnej sesji (setsid + nohup), więc
+# zamknięcie SSH go nie przerywa. Czeka chwilę, żeby pokazać błędy startu.
+if [[ $BACKGROUND -eq 1 ]]; then
+  child_args=()
+  for a in "${ORIG_ARGS[@]}"; do [[ "$a" == "-b" || "$a" == "--background" ]] || child_args+=("$a"); done
+  mkdir -p "$OUT_BASE" || die "nie mogę utworzyć $OUT_BASE"
+  console="$(cd "$OUT_BASE" && pwd)/ebusd_collect_$(date '+%Y%m%d_%H%M%S').out"
+  if have setsid; then
+    setsid nohup bash "$0" "${child_args[@]}" </dev/null >"$console" 2>&1 &
+  else
+    nohup bash "$0" "${child_args[@]}" </dev/null >"$console" 2>&1 &
+  fi
+  for _ in $(seq 1 15); do
+    sleep 1
+    grep -q 'Zbieram do\|BŁĄD' "$console" 2>/dev/null && break
+  done
+  cat "$console" >&2
+  if grep -q 'BŁĄD' "$console" || ! pid="$(running_pid)"; then
+    die "zbieranie w tle nie wystartowało (wyżej komunikaty, plik $console)"
+  fi
+  log "Działa w tle (PID $pid). Możesz zamknąć sesję."
+  log "Postęp: $0 status   Znacznik: $0 mark \"tekst\"   Koniec wcześniej: $0 stop"
+  exit 0
+fi
 
 # --- komunikacja z ebusd ----------------------------------------------------
 # ebusctl, jeśli jest; w przeciwnym razie bezpośrednio przez TCP (bash /dev/tcp).
@@ -172,7 +243,7 @@ NAME="ebusd_collect_${STAMP}"
 mkdir -p "$OUT_BASE" || die "nie mogę utworzyć $OUT_BASE"
 OUT="$(cd "$OUT_BASE" && pwd)/$NAME"
 mkdir -p "$OUT/snapshots" || die "nie mogę utworzyć $OUT"
-echo "$OUT" >"$STATE_FILE"
+printf '%s\n%s\n' "$OUT" "$$" >"$STATE_FILE"
 : >"$OUT/markers.tsv"
 COLLECT_LOG="$OUT/collect.log"
 log "Start zbierania: ebusd $HOST:$PORT, $state"
@@ -260,7 +331,7 @@ finish() {
     log "Nie udało się spakować - dane zostały w $OUT"
   fi
 }
-trap 'finish; exit 0' INT TERM
+trap 'finish; exit 0' INT TERM HUP
 
 {
   echo "start: $(date '+%Y-%m-%dT%H:%M:%S%z')"
