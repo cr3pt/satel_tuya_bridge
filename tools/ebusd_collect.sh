@@ -28,6 +28,9 @@ MQTT_PORT="1883"
 MQTT_PREFIX="ebusd"
 CMD_TIMEOUT=30
 STATE_FILE="${XDG_RUNTIME_DIR:-/tmp}/ebusd_collect.current"
+FORCE=0
+SIGNAL_CHECK_S="${EBUSD_COLLECT_SIGNAL_CHECK:-60}"
+COLLECT_LOG=""
 
 usage() {
   cat <<'EOF'
@@ -47,6 +50,7 @@ Opcje:
   -s, --snapshot CZAS     co ile zrzucać wartości i nieznane komunikaty (domyślnie 15m, 0 = wyłącz)
   -m, --mqtt HOST[:PORT]  dodatkowo nagrywaj tematy MQTT ebusd (wymaga mosquitto_sub)
       --mqtt-prefix P     prefiks tematów ebusd w MQTT (domyślnie ebusd)
+  -f, --force             zbieraj mimo braku sygnału z magistrali (no signal)
   -h, --help              ta pomoc
 
 W trakcie zbierania wpisz w terminalu notatkę i naciśnij Enter, żeby dodać
@@ -55,7 +59,13 @@ Ctrl+C kończy wcześniej - archiwum i tak zostanie utworzone.
 EOF
 }
 
-log() { printf '[%s] %s\n' "$(date '+%H:%M:%S')" "$*" >&2; }
+log() {
+  local line
+  line="$(printf '[%s] %s' "$(date '+%Y-%m-%d %H:%M:%S')" "$*")"
+  printf '%s\n' "$line" >&2
+  [[ -n "$COLLECT_LOG" ]] && printf '%s\n' "$line" >>"$COLLECT_LOG"
+  return 0
+}
 die() { log "BŁĄD: $*"; exit 1; }
 have() { command -v "$1" >/dev/null 2>&1; }
 
@@ -102,6 +112,7 @@ while [[ $# -gt 0 ]]; do
     -s|--snapshot) SNAPSHOT_EVERY="${2:?}"; shift 2 ;;
     -m|--mqtt) MQTT_HOST="${2:?}"; shift 2 ;;
     --mqtt-prefix) MQTT_PREFIX="${2:?}"; shift 2 ;;
+    -f|--force) FORCE=1; shift ;;
     -h|--help) usage; exit 0 ;;
     *) usage >&2; die "nieznana opcja: $1" ;;
   esac
@@ -145,6 +156,13 @@ version_lt() {  # version_lt A B -> prawda, gdy A < B
 # --- start ------------------------------------------------------------------
 state="$(ebus_cmd state 2>&1)" || die "brak połączenia z ebusd na $HOST:$PORT ($state)"
 [[ "$state" == ERR* ]] && die "ebusd odpowiada błędem: $state"
+if [[ "$state" == *"no signal"* ]]; then
+  if [[ $FORCE -eq 1 ]]; then
+    log "Uwaga: ebusd nie ma sygnału z magistrali (no signal) - zbieram mimo to (--force)"
+  else
+    die "ebusd nie ma sygnału z magistrali (no signal): sprawdź adapter eBUS i przewody. Zbieranie przerwane, żeby nie powstało puste archiwum (wymuś: --force)."
+  fi
+fi
 log "ebusd: $state"
 
 STAMP="$(date '+%Y%m%d_%H%M%S')"
@@ -154,11 +172,54 @@ OUT="$(cd "$OUT_BASE" && pwd)/$NAME"
 mkdir -p "$OUT/snapshots" || die "nie mogę utworzyć $OUT"
 echo "$OUT" >"$STATE_FILE"
 : >"$OUT/markers.tsv"
+COLLECT_LOG="$OUT/collect.log"
+log "Start zbierania: ebusd $HOST:$PORT, $state"
 
 PIDS=()
 RAW_TOGGLED=0
 PREV_BUS_LEVEL=""
 FINISHED=0
+
+# Podsumowanie na końcu: wypisuje (i zapisuje do collect.log) wszystko, co
+# wskazuje, że danych nie ma albo są niepełne.
+summarize() {
+  local problems=0 n f
+  log "--- Podsumowanie ---"
+  if [[ -f "$OUT/ebusd.log" ]]; then
+    if [[ ! -s "$OUT/ebusd.log" ]]; then
+      log "PROBLEM: ebusd.log jest pusty - log ebusd nie dopisywał nic (złe źródło logu? -l/-c/-j)"; problems=$((problems + 1))
+    elif [[ "$RAW_MODE" != "off" ]]; then
+      n="$(grep -Ec '[<>][0-9a-fA-F]{2}' "$OUT/ebusd.log")"
+      if [[ "$n" -eq 0 ]]; then
+        log "PROBLEM: brak telegramów (surowego ruchu) w ebusd.log"; problems=$((problems + 1))
+      else
+        log "Telegramy w ebusd.log: $n linii"
+      fi
+    fi
+  else
+    log "PROBLEM: brak logu ebusd - są tylko zrzuty"; problems=$((problems + 1))
+  fi
+  if [[ ! -s "$OUT/grab_end.txt" ]] || grep -q '^ERR' "$OUT/grab_end.txt"; then
+    log "PROBLEM: grab_end.txt pusty albo z błędem - brak nieznanych komunikatów do dekodowania"; problems=$((problems + 1))
+  fi
+  for f in "$OUT"/*.txt "$OUT"/*.csv; do
+    [[ -f "$f" ]] || continue
+    if grep -q '^ERR' "$f"; then
+      log "PROBLEM: $(basename "$f"): $(grep -m1 '^ERR' "$f")"; problems=$((problems + 1))
+    fi
+  done
+  if [[ -s "$OUT/signal.tsv" ]] && grep -qv $'\tok\t' "$OUT/signal.tsv"; then
+    log "PROBLEM: w trakcie zbierania były przerwy w sygnale lub połączeniu (signal.tsv)"; problems=$((problems + 1))
+  fi
+  if [[ ! -s "$OUT/markers.tsv" ]]; then
+    log "Uwaga: brak znaczników zdarzeń - trudniej będzie powiązać bajty z nastawami"
+  fi
+  if [[ $problems -eq 0 ]]; then
+    log "Podsumowanie: bez problemów"
+  else
+    log "Podsumowanie: $problems problem(ów) - szczegóły wyżej i w collect.log"
+  fi
+}
 
 finish() {
   [[ $FINISHED -eq 1 ]] && return
@@ -181,7 +242,9 @@ finish() {
     log "Przywrócono poziom logu bus: $PREV_BUS_LEVEL"
   fi
 
+  summarize
   date '+%Y-%m-%dT%H:%M:%S%z' >"$OUT/ended_at.txt"
+  COLLECT_LOG=""
   rm -f "$STATE_FILE"
   local archive="$OUT.tar.gz"
   if tar -czf "$archive" -C "$(dirname "$OUT")" "$NAME"; then
@@ -283,11 +346,35 @@ if [[ -n "$MQTT_HOST" ]]; then
   fi
 fi
 
+# --- pilnowanie sygnału -----------------------------------------------------
+# Co minutę sprawdza "state" i zapisuje każdą zmianę (utrata / powrót sygnału,
+# brak odpowiedzi ebusd) do collect.log i signal.tsv.
+(
+  trap 'kill "$sleeper" 2>/dev/null; exit 0' INT TERM
+  last="ok"
+  while sleep "$SIGNAL_CHECK_S" & sleeper=$!; wait "$sleeper"; do
+    st="$(ebus_cmd state 2>&1)"
+    if [[ $? -ne 0 || -z "$st" ]]; then cur="noconn"
+    elif [[ "$st" == *"no signal"* || "$st" == ERR* ]]; then cur="nosignal"
+    else cur="ok"; fi
+    if [[ "$cur" != "$last" ]]; then
+      printf '%s\t%s\t%s\n' "$(date '+%Y-%m-%dT%H:%M:%S%z')" "$cur" "$st" >>"$OUT/signal.tsv"
+      case "$cur" in
+        ok) log "Sygnał wrócił: $st" ;;
+        nosignal) log "BŁĄD: utrata sygnału z magistrali: $st" ;;
+        noconn) log "BŁĄD: ebusd przestał odpowiadać na $HOST:$PORT" ;;
+      esac
+      last="$cur"
+    fi
+  done
+) &
+PIDS+=($!)
+
 # --- okresowe zrzuty --------------------------------------------------------
 if [[ "$SNAPSHOT_S" -gt 0 ]]; then
   (
-    trap 'exit 0' INT TERM
-    while sleep "$SNAPSHOT_S"; do
+    trap 'kill "$sleeper" 2>/dev/null; exit 0' INT TERM
+    while sleep "$SNAPSHOT_S" & sleeper=$!; wait "$sleeper"; do
       t="$(date '+%Y%m%d_%H%M%S')"
       save_cmd "$OUT/snapshots/find_$t.csv" find -a -F circuit,name,fields
       save_cmd "$OUT/snapshots/grab_$t.txt" grab result all

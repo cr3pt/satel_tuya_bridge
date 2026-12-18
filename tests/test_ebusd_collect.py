@@ -37,16 +37,22 @@ RESPONSES = {
 class FakeEbusd(socketserver.StreamRequestHandler):
     commands: list[str] = []
 
+    state_sequence: list[str] = []
+
     def handle(self):
         line = self.rfile.readline().decode().strip()
         FakeEbusd.commands.append(line)
-        body = RESPONSES.get(line, "ERR: command not found")
+        if line == "state" and FakeEbusd.state_sequence:
+            body = FakeEbusd.state_sequence.pop(0) if len(FakeEbusd.state_sequence) > 1 else FakeEbusd.state_sequence[0]
+        else:
+            body = RESPONSES.get(line, "ERR: command not found")
         self.wfile.write((body + "\n\n").encode())
 
 
 @pytest.fixture
 def fake_ebusd():
     FakeEbusd.commands = []
+    FakeEbusd.state_sequence = []
     server = socketserver.ThreadingTCPServer(("127.0.0.1", 0), FakeEbusd)
     server.daemon_threads = True
     t = threading.Thread(target=server.serve_forever, daemon=True)
@@ -76,9 +82,12 @@ def test_collect_creates_archive_and_restores_state(fake_ebusd, tmp_path):
         info = tar.extractfile(f"{prefix}/info.txt").read().decode()
         grab = tar.extractfile(f"{prefix}/grab.txt").read().decode()
     for expected in ("info.txt", "scan.txt", "find.csv", "grab.txt", "grab_end.txt",
-                     "grab_decode_end.txt", "markers.tsv", "meta.txt", "ebusd.log"):
+                     "grab_decode_end.txt", "markers.tsv", "meta.txt", "ebusd.log", "collect.log"):
         assert expected in names
     assert "ebusd 23.3" in info
+    # pusty log ebusd i brak znaczników muszą być zgłoszone w podsumowaniu
+    assert "PROBLEM: ebusd.log jest pusty" in proc.stderr
+    assert "brak znaczników" in proc.stderr
     assert "3008b5100100" in grab
 
     # surowy ruch włączony i wyłączony, poziom logu przywrócony
@@ -105,3 +114,44 @@ def test_unreachable_ebusd_fails(tmp_path):
                           stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30, env=env)
     assert proc.returncode != 0
     assert "brak połączenia" in proc.stderr
+
+
+def _run(port, tmp_path, *extra, duration="2s", env_extra=None):
+    logfile = tmp_path / "ebusd.log"
+    logfile.touch()
+    env = dict(os.environ, XDG_RUNTIME_DIR=str(tmp_path), **(env_extra or {}))
+    return subprocess.run(
+        ["bash", str(SCRIPT), "-p", str(port), "-d", duration, "-s", "0", "-r", "off",
+         "-l", str(logfile), "-o", str(tmp_path / "out"), *extra],
+        stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60, env=env,
+    )
+
+
+def test_no_signal_aborts_without_archive(fake_ebusd, tmp_path):
+    FakeEbusd.state_sequence = ["no signal"]
+    proc = _run(fake_ebusd, tmp_path)
+    assert proc.returncode != 0
+    assert "no signal" in proc.stderr and "--force" in proc.stderr
+    assert not list((tmp_path / "out").glob("*.tar.gz"))
+
+
+def test_no_signal_with_force_collects(fake_ebusd, tmp_path):
+    FakeEbusd.state_sequence = ["no signal"]
+    proc = _run(fake_ebusd, tmp_path, "--force")
+    assert proc.returncode == 0, proc.stderr
+    assert len(list((tmp_path / "out").glob("*.tar.gz"))) == 1
+
+
+def test_signal_loss_during_collection_is_logged(fake_ebusd, tmp_path):
+    FakeEbusd.state_sequence = ["signal acquired, 45 symbols/sec", "no signal"]
+    proc = _run(fake_ebusd, tmp_path, duration="4s", env_extra={"EBUSD_COLLECT_SIGNAL_CHECK": "1"})
+    assert proc.returncode == 0, proc.stderr
+    assert "utrata sygnału" in proc.stderr
+    assert "przerwy w sygnale" in proc.stderr
+    archive = next((tmp_path / "out").glob("*.tar.gz"))
+    with tarfile.open(archive) as tar:
+        prefix = archive.name.removesuffix(".tar.gz")
+        collect_log = tar.extractfile(f"{prefix}/collect.log").read().decode()
+        signal = tar.extractfile(f"{prefix}/signal.tsv").read().decode()
+    assert "utrata sygnału" in collect_log
+    assert "nosignal" in signal
