@@ -39,13 +39,29 @@ kilka miejsc wymaga uzupełnienia danymi specyficznymi dla Twojej instalacji
 
 ```bash
 pip install -r requirements-dev.txt
-pytest
-# z raportem pokrycia:
-pytest --cov=bridge --cov=dashboard --cov-report=term-missing
+./tests/run_offline.sh
+# z raportem pokrycia
+./tests/run_offline.sh --cov=bridge --cov=dashboard --cov-report=term-missing
 ```
 
-**946 testów, wszystkie przechodzą, pokrycie kodu ~84%.** Uczciwie o
-brakującym pokryciu: moduły będące cienkimi wrapperami na biblioteki
+Instalację zależności wykonaj przed testami. Skrypt uruchamia pytest
+z dodatkową izolacją systemową obejmującą procesy potomne i kod natywny.
+Na macOS wymaga `sandbox-exec`, na Linuksie `unshare`, `ip` oraz dostępnych
+przestrzeni nazw użytkownika i sieci. Jeśli izolacja systemowa jest
+niedostępna, skrypt kończy się błędem. Interpreter można wybrać zmienną
+`PYTHON`, np. `PYTHON=.venv/bin/python ./tests/run_offline.sh`.
+
+Również przy zwykłym `python -m pytest` plik `tests/conftest.py` przed
+importem kodu aplikacji blokuje zewnętrzne adresy i rozwiązywanie nazw
+przez standardowe funkcje modułu `socket`. Dotyczy to także sieci LAN,
+UDP i wątków roboczych. Pozostają dostępne adresy pętli zwrotnej,
+`localhost` i gniazda uniksowe. Próba niedozwolonego połączenia powoduje
+niezerowy kod wyjścia całej sesji, nawet gdy biblioteka przechwyci wyjątek.
+W raporcie szukaj sekcji `Blocked external network operations`.
+Przy dodawaniu testu po przeładowaniu konfiguracji ponownie podepnij
+atrapy urządzeń, zanim wywołasz akcje.
+
+O brakującym pokryciu: moduły będące cienkimi wrapperami na biblioteki
 zewnętrzne (`satel_client.py` - satel_integra, `ebus_client.py` -
 callbacki paho-mqtt, `tuya_cloud_events.py`/`unifi_protect_events.py` -
 odpowiednio tuya-connector-python i uiprotect, `boiler_output.py` -
@@ -56,8 +72,8 @@ weryfikację tych fragmentów daje dopiero test z prawdziwym sprzętem
 podejmuje decyzje - routing danych, okna czasowe, eskalacja, cooldown,
 alarmy progowe, autoryzacja, reconnect/backoff - ma pokrycie 95-100%.
 
-Testy są w pełni izolowane (własna baza SQLite w katalogu tymczasowym per
-test, żadnych prawdziwych połączeń sieciowych) - fałszywe (fake) wersje
+Testy używają lokalnych baz SQLite i atrap urządzeń. Testy integracyjne
+TCP i UDP korzystają z lokalnych gniazd. Atrapy
 `TuyaLocalController`/`SatelIntegraClient`/`SceneRunner` w
 `tests/conftest.py` pozwalają testować logikę silnika reguł bez
 prawdziwych urządzeń.

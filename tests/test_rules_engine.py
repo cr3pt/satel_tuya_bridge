@@ -23,7 +23,7 @@ satel:
     Garaz: 2
 tuya:
   devices:
-    gniazdko_salon: {{id: "d1", ip: "1.2.3.4", local_key: "k", type: "socket"}}
+    gniazdko_salon: {{id: "d1", ip: "192.0.2.10", local_key: "k", type: "socket"}}
 reguły_ruchu:
   - source: satel_zone
     zone_number: 12
@@ -954,7 +954,7 @@ class TestMotionRuleChaining:
         assert any(c == ("on_for", "gniazdko_salon", 5, None) for c in fake_tuya.calls)
         assert ("on", "gniazdko_salon", None) in fake_tuya.calls
 
-    async def test_chain_logs_event_with_chain_source(self, engine):
+    async def test_chain_logs_event_with_chain_source(self, engine, fake_tuya):
         await self._reload_with_rules(engine, [
             {
                 "source": "satel_zone", "zone_number": 21, "name": "regula_a",
@@ -964,8 +964,9 @@ class TestMotionRuleChaining:
                 "source": "satel_zone", "zone_number": 22, "name": "regula_b",
                 "scene": "wykryto_intruza",
             },
-        ])
+        ], fake_tuya=fake_tuya)
         await engine.handle_motion("satel_zone", 21)
+        assert fake_tuya.calls == [("on", "gniazdko_salon", None)] * 2
         events = engine.history.get_events("motion", 0, time.time() + 1)
         assert any(e["source"] == "chain:regula_a" for e in events)
 
@@ -1379,7 +1380,7 @@ class TestBuildTuyaController:
         from bridge.tuya_local import TuyaLocalController
 
         tuya_cfg = {
-            "devices": {"gniazdko": {"id": "d1", "ip": "1.2.3.4", "local_key": "k"}},
+            "devices": {"gniazdko": {"id": "d1", "ip": "192.0.2.10", "local_key": "k"}},
             "cloud_devices": {"lampa": {"id": "c1", "switch_code": "switch_1"}},
             "cloud_accounts": {"domyślne": {"api_region": "eu", "access_id": "aid", "access_key": "akey"}},
         }
@@ -2122,7 +2123,7 @@ class TestTuyaStatusPollLoop:
         })
         await engine.reload_config()
         _repatch_fakes(engine, fake_tuya=fake_tuya)
-        fake_tuya.devices_cfg = {"czujnik_ruchu": {"id": "dev2", "ip": "1.2.3.4", "local_key": "k"}}
+        fake_tuya.devices_cfg = {"czujnik_ruchu": {"id": "dev2", "ip": "192.0.2.10", "local_key": "k"}}
 
         try:
             await asyncio.wait_for(engine._tuya_status_poll_loop(), timeout=0.05)
@@ -2135,7 +2136,7 @@ class TestTuyaStatusPollLoop:
 class TestSeedTuyaStatusLabels:
 
     async def test_dedicated_sensor_sub_keys_survive_prune(self, engine, fake_tuya):
-        fake_tuya.devices_cfg = {"drzwi_wejsciowe": {"id": "dev1", "ip": "1.2.3.4", "local_key": "k"}}
+        fake_tuya.devices_cfg = {"drzwi_wejsciowe": {"id": "dev1", "ip": "192.0.2.10", "local_key": "k"}}
         engine.history.set_status("tuya:drzwi_wejsciowe:contact", "tuya", "tak", label="Drzwi (kontaktron)")
         engine.history.set_status("tuya:drzwi_wejsciowe:leak", "tuya", "nie", label="Drzwi (zalanie)")
         engine.history.set_status("tuya:drzwi_wejsciowe:battery", "tuya", "87.0%", label="Drzwi (bateria)")
