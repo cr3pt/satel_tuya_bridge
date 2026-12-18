@@ -895,6 +895,18 @@ async def api_config_automation_context():
     })
 
 
+@app.route("/api/automations/debug")
+@require_auth()
+async def api_automation_debug():
+    timers = [
+        {key: row[key] for key in ("rule", "device", "deadline")}
+        for row in history.motion_timers()
+    ]
+    response = jsonify(timers=timers, events=history.motion_trace(), now=time.time())
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
 @app.route("/api/config/automations", methods=["GET"])
 async def api_config_automations_get():
     return jsonify({

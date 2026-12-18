@@ -110,7 +110,22 @@ async def test_turn_on_for_duration_forwards_on_state_change_callback(dispatch, 
         received.append(is_on)
 
     await dispatch.turn_on_for_duration("lampa_cloud", 30, on_state_change=on_state_change)
-    assert cloud.on_state_change_callbacks == [on_state_change]
+    callback, = cloud.on_state_change_callbacks
+    await callback(True)
+    await callback(False)
+    assert received == [True, False]
+
+
+async def test_late_confirmation_does_not_restore_cancelled_timer(dispatch, cloud):
+    received = []
+
+    async def on_state_change(is_on):
+        received.append(is_on)
+
+    await dispatch.turn_on_for_duration("lampa_cloud", 30, on_state_change=on_state_change)
+    await dispatch.turn_off("lampa_cloud")
+    await cloud.on_state_change_callbacks[0](True)
+    assert not received
 
 
 async def test_set_dp_routes_local_device_to_local(dispatch, local, cloud):

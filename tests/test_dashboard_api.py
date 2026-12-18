@@ -1825,3 +1825,21 @@ async def test_reject_invalid_partitions(client, action, selection):
     )
     assert response.status_code == 400
     assert dashboard.history.get_pending_commands() == []
+
+
+async def test_motion_debug_is_private_and_omits_internal_identifiers(client):
+    import dashboard.app as dashboard
+
+    url = "/api/automations/debug"
+    assert (await client.get(url)).status_code == 401
+    dashboard.history.trace_motion("Korytarz", "skip", "Poza oknem")
+    dashboard.history.save_motion_timer(dict(
+        target="tuya:A", token="secret", fingerprint="private", rule="Korytarz",
+        device="A", system="tuya", deadline=100,
+    ))
+    response = await client.get(url, headers=_basic_auth_header("test_haslo_123"))
+    assert response.status_code == 200
+    assert response.headers["Cache-Control"] == "no-store"
+    data = await response.get_json()
+    assert data["events"][0]["message"] == "Poza oknem"
+    assert data["timers"] == [{"device": "A", "rule": "Korytarz", "deadline": 100}]

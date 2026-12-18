@@ -108,6 +108,22 @@
   .msg-box { font-size: 13px; padding: 10px 12px; border-radius: 6px; margin-top: 12px; display: none; }
   .msg-box.ok { display: block; background: #16281f; border: 1px solid var(--ok); color: var(--ok); }
   .msg-box.error { display: block; background: #3a1a1c; border: 1px solid var(--danger); color: var(--danger); }
+  #motionDebug summary { cursor:pointer; font-weight:600; }
+  #motionDebug summary span { color:var(--muted); font-weight:400; font-size:13px; }
+  #motionDebug .field-row { margin:16px 0; align-items:center; }
+  #motionDebug input { flex:2; min-width:140px; }
+  #motionDebug select { flex:1; min-width:145px; }
+  #motionLog { max-height:360px; overflow:auto; }
+  .motion-entry { display:grid; grid-template-columns:130px 105px 1fr 2fr; gap:10px;
+    border-top:1px solid var(--border); padding:10px 0; font-size:13px; overflow-wrap:anywhere; }
+  .motion-entry time, .motion-entry.skip span { color:var(--muted); }
+  .motion-entry.timer span, .motion-entry.start span { color:var(--accent); }
+  .motion-entry.error span { color:var(--danger); }
+  .motion-entry.ok span { color:var(--ok); }
+  @media(max-width:650px) {
+    .motion-entry { grid-template-columns:1fr 1fr; gap:5px; }
+    .motion-entry b,.motion-entry div { grid-column:1/-1; }
+  }
 </style>
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
 </head>
@@ -123,6 +139,24 @@
   <br><strong>Zmiany wchodzą w życie automatycznie w ciągu ok. 1-2s, bez
   restartu bridge'a</strong> (panel prosi bridge o przeładowanie w tle).
 </div>
+
+<details class="section" id="motionDebug">
+  <summary>Diagnostyka reguł ruchu <span> · odliczania i historia decyzji</span></summary>
+  <div class="field-row">
+    <input type="text" id="motionSearch" aria-label="Szukaj w historii" placeholder="Reguła, urządzenie lub komunikat">
+    <select id="motionOutcome" aria-label="Wynik">
+      <option value="">Wszystkie wyniki</option><option value="skip">Pominięte</option>
+      <option value="error">Błędy</option><option value="timer">Odliczania</option>
+      <option value="start">Uruchomienia</option><option value="ok">Wykonane</option>
+    </select>
+    <button type="button" class="secondary" id="motionRefresh">Odśwież</button>
+  </div>
+  <h2>Zaplanowane wyłączenia</h2>
+  <div id="motionTimers"></div>
+  <h2 style="margin-top:16px">Ostatnie decyzje</h2>
+  <div class="section-hint" id="motionInfo" role="status"></div>
+  <div id="motionLog"></div>
+</details>
 
 <div class="section" id="locationSection">
   <h2>🌍 Lokalizacja (wschód/zachód słońca)</h2>
@@ -228,6 +262,70 @@ async function authorizedFetch(url, options = {}) {
   }
   return resp;
 }
+
+(() => {
+  const panel = document.getElementById('motionDebug');
+  const el = id => document.getElementById(id);
+  const names = {timer:'Odliczanie', start:'Uruchomiono', ok:'Wykonano', skip:'Pominięto', error:'Błąd'};
+  let data, received, loading = false;
+  function row(ts, outcome, rule, message) {
+    const line = document.createElement('div');
+    line.className = 'motion-entry ' + outcome;
+    const date = new Date(ts * 1000).toLocaleString('pl-PL', {
+      day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit', second:'2-digit'
+    });
+    for (const [tag, value] of [['time',date],['span',names[outcome]],['b',rule],['div',message]]) {
+      const field = document.createElement(tag);
+      field.textContent = value;
+      line.append(field);
+    }
+    return line;
+  }
+  function timers() {
+    if (!data || !panel.open || document.hidden) return;
+    const now = data.now + (performance.now() - received) / 1000;
+    const lines = data.timers.map(t => {
+      const left = Math.ceil(t.deadline - now);
+      const label = left > 0 ? Math.floor(left / 60) + ' min ' + left % 60 + ' s' : 'oczekuje na wynik';
+      return row(t.deadline, 'timer', t.rule, t.device + ' · ' + label);
+    });
+    el('motionTimers').replaceChildren(...(lines.length ? lines : ['Brak zaplanowanych wyłączeń']));
+  }
+  function render() {
+    if (!data) return;
+    const query = el('motionSearch').value.trim().toLowerCase();
+    const outcome = el('motionOutcome').value;
+    const lines = data.events.filter(e => (!outcome || outcome === e.outcome) &&
+      (e.rule + ' ' + e.message).toLowerCase().includes(query));
+    el('motionInfo').textContent = 'Widoczne wpisy ' + lines.length + ' z ' + data.events.length +
+      ' · ostatnie 300 wpisów · odświeżanie co 5 s';
+    el('motionLog').replaceChildren(...lines.map(e => row(e.ts, e.outcome, e.rule, e.message)));
+    timers();
+  }
+  async function refresh() {
+    if (loading || !panel.open || document.hidden) return;
+    loading = true;
+    try {
+      const resp = await authorizedFetch('/api/automations/debug', {cache:'no-store'});
+      if (!resp.ok) throw new Error();
+      data = await resp.json();
+      received = performance.now();
+      render();
+    } catch {
+      data = null;
+      el('motionTimers').replaceChildren();
+      el('motionLog').replaceChildren();
+      el('motionInfo').textContent = 'Nie udało się pobrać historii. Ponawiam za 5 s.';
+    } finally { loading = false; }
+  }
+  panel.addEventListener('toggle', refresh);
+  el('motionSearch').addEventListener('input', render);
+  el('motionOutcome').addEventListener('change', render);
+  el('motionRefresh').addEventListener('click', refresh);
+  document.addEventListener('visibilitychange', refresh);
+  setInterval(refresh, 5000);
+  setInterval(timers, 1000);
+})();
 
 async function refreshAuthNav() {
   const link = document.getElementById('authNavLink');

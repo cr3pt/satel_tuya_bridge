@@ -12,6 +12,15 @@ from dataclasses import dataclass
 
 
 SCHEMA = """
+CREATE TABLE IF NOT EXISTS motion_timers (
+    target TEXT PRIMARY KEY, token TEXT NOT NULL, deadline REAL NOT NULL,
+    device TEXT NOT NULL, system TEXT NOT NULL, fingerprint TEXT NOT NULL, rule TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS motion_trace (
+    id INTEGER PRIMARY KEY, ts REAL NOT NULL, rule TEXT NOT NULL,
+    outcome TEXT NOT NULL, message TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS readings (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     ts REAL NOT NULL,
@@ -119,6 +128,39 @@ class HistoryStore:
                 os.chmod(f"{self.db_path}{suffix}", 0o600)
             except OSError:
                 pass
+
+    def save_motion_timer(self, timer: dict) -> None:
+        with self._lock, self._conn:
+            self._conn.execute(
+                "INSERT OR REPLACE INTO motion_timers "
+                "(target, token, deadline, device, system, fingerprint, rule) "
+                "VALUES (:target, :token, :deadline, :device, :system, :fingerprint, :rule)", timer,
+            )
+
+    def remove_motion_timer(self, target: str, token: str) -> None:
+        with self._lock, self._conn:
+            self._conn.execute("DELETE FROM motion_timers WHERE target=? AND token=?", (target, token))
+
+    def motion_timers(self) -> list[dict]:
+        with self._lock:
+            cursor = self._conn.execute("SELECT * FROM motion_timers ORDER BY deadline")
+            names = [col[0] for col in cursor.description]
+            return [dict(zip(names, row)) for row in cursor]
+
+    def trace_motion(self, rule: str, outcome: str, message: str) -> None:
+        with self._lock, self._conn:
+            self._conn.execute(
+                "INSERT INTO motion_trace (ts, rule, outcome, message) VALUES (?, ?, ?, ?)",
+                (time.time(), rule, outcome, message),
+            )
+            self._conn.execute("DELETE FROM motion_trace WHERE id <= last_insert_rowid() - 300")
+
+    def motion_trace(self) -> list[dict]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT ts, rule, outcome, message FROM motion_trace ORDER BY id DESC LIMIT 300"
+            ).fetchall()
+        return [dict(ts=ts, rule=rule, outcome=outcome, message=message) for ts, rule, outcome, message in rows]
 
     def write_reading(self, sensor: str, value: float, ts: float | None = None) -> None:
         ts = ts if ts is not None else time.time()
