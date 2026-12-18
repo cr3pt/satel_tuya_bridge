@@ -1,0 +1,101 @@
+# Zbieranie danych z ebusd (`tools/ebusd_collect.sh`)
+
+Skrypt jednym poleceniem zbiera z działającego `ebusd` wszystko, co jest
+potrzebne do zdekodowania brakujących komunikatów kotła i reszty systemu,
+a na końcu pakuje to do jednego archiwum `ebusd_collect_RRRRMMDD_GGMMSS.tar.gz`.
+
+## Co trafia do archiwum
+
+| Plik | Zawartość |
+|---|---|
+| `info.txt`, `info_end.txt` | `ebusctl info` na początku i na końcu (wersja, urządzenia, statystyki) |
+| `scan.txt` | `ebusctl scan result` (wykryte urządzenia na magistrali) |
+| `find.csv`, `find_end.csv` | `ebusctl find -a -F circuit,name,fields` (znane komunikaty i wartości) |
+| `find_verbose.txt` | `ebusctl find -a -V` (jednostki, komentarze) |
+| `grab.txt`, `grab_end.txt` | `ebusctl grab result all` (**nieznane komunikaty** do zdekodowania) |
+| `grab_decode_end.txt` | `ebusctl grab result decode` (podpowiedzi typów dla bajtów) |
+| `snapshots/` | okresowe zrzuty `find` i `grab` (domyślnie co 15 min) |
+| `ebusd.log` | log ebusd z czasu zbierania, z surowym ruchem z magistrali |
+| `mqtt.log` | (opcjonalnie) wszystkie tematy `ebusd/#` z MQTT ze znacznikami czasu |
+| `markers.tsv` | Twoje notatki z godziną (co zmieniłeś na panelu) |
+| `meta.txt`, `state.txt`, `log_levels.txt`, `ended_at.txt` | parametry zbierania |
+
+## Szybki start
+
+Na maszynie, na której działa `ebusd` (albo skąd jest dostępny jego port 8888):
+
+```bash
+# 24 h, log z /var/log/ebusd.log (domyślnie)
+sudo tools/ebusd_collect.sh -d 24h -o ~/ebusd_dane
+
+# ebusd w Dockerze (kontener "ebusd") + nagrywanie MQTT z lokalnego brokera
+tools/ebusd_collect.sh -d 2d -c ebusd -m 127.0.0.1
+
+# ebusd jako usługa systemd
+sudo tools/ebusd_collect.sh -d 24h -j ebusd
+```
+
+Nie trzeba restartować `ebusd`. Skrypt sam, przez port poleceń:
+
+- włącza logowanie surowego ruchu (`raw`), chyba że już działa
+  (`--lograwdata`), i wyłącza je na końcu,
+- podnosi poziom logu `bus` do `info` i przywraca poprzedni na końcu,
+- włącza `grab` (zbieranie nieznanych komunikatów).
+
+`ebusctl` nie jest wymagany: gdy go nie ma, skrypt rozmawia z ebusd
+bezpośrednio przez TCP.
+
+## Znaczniki zdarzeń (ważne)
+
+Najwięcej daje zbieranie **w czasie, gdy coś zmieniasz**: grzanie CWU,
+zmiana nastawy temperatury, trybu pracy, programu czasowego, krzywej
+grzewczej. Każdą zmianę oznacz, wtedy da się powiązać bajty z parametrem:
+
+- w terminalu, w którym działa skrypt: wpisz notatkę i naciśnij Enter,
+  np. `CWU 50->55`,
+- z innego terminala (np. gdy skrypt działa w tle przez `nohup`):
+
+  ```bash
+  tools/ebusd_collect.sh mark "tryb grzania: auto -> komfort"
+  ```
+
+Najlepiej zmieniać jedną rzecz naraz i odczekać 2–3 minuty przed następną.
+
+## Długie zbieranie w tle
+
+```bash
+nohup sudo tools/ebusd_collect.sh -d 2d -o ~/ebusd_dane > ~/ebusd_collect.out 2>&1 &
+```
+
+`Ctrl+C` (albo `kill` procesu) kończy wcześniej, a archiwum i tak powstaje.
+
+## Opcje
+
+| Opcja | Znaczenie | Domyślnie |
+|---|---|---|
+| `-H`, `--host` | host ebusd | `127.0.0.1` |
+| `-p`, `--port` | port poleceń ebusd | `8888` |
+| `-d`, `--duration` | czas: `90s`, `30m`, `6h`, `2d` | `24h` |
+| `-o`, `--out` | katalog wyników | bieżący |
+| `-l`, `--logfile` | plik logu ebusd | `/var/log/ebusd.log` |
+| `-c`, `--docker` | log z kontenera Docker | – |
+| `-j`, `--journal` | log z journald (jednostka) | – |
+| `-r`, `--raw` | `messages`, `bytes` albo `off` | `messages` |
+| `-s`, `--snapshot` | co ile zrzuty `find`/`grab` (`0` = wyłącz) | `15m` |
+| `-m`, `--mqtt` | `HOST[:PORT]` brokera do nagrania `ebusd/#` | – |
+| `--mqtt-prefix` | prefiks tematów ebusd | `ebusd` |
+
+`--raw messages` loguje każdy kompletny telegram i w zupełności wystarcza
+do dekodowania. `--raw bytes` loguje każdy bajt osobno (odpowiednik
+`--lograwdata=bytes`): to setki MB na dobę, więc używaj go tylko przez
+kilkanaście minut przy konkretnym problemie.
+
+## Co dalej
+
+Wrzuć powstały plik `.tar.gz` do folderu projektu (`uploads/`). Archiwum zawiera
+ruch z magistrali eBUS, odczyty kotła i log ebusd (bez haseł do MQTT, ale
+jeśli chcesz, przejrzyj `ebusd.log` przed wysłaniem).
+
+Jeśli skrypt ostrzeże, że wersja `ebusd` jest starsza niż 26.1, warto ją
+zaktualizować (poprawki błędów, m.in. sprawdzanie zakresów dla typów o
+zmiennej długości).
