@@ -600,6 +600,10 @@ wyboru - patrz sekcja "eBUS / ebusd" niżej.
 
 ## eBUS / ebusd (dane z kotła Wolf)
 
+> Do zebrania pełnych danych z działającego kotła (nieznane komunikaty,
+> surowy ruch z magistrali, znaczniki zmian z panelu) służy skrypt
+> `tools/ebusd_collect.sh` - instrukcja w [tools/EBUSD_COLLECT.md](tools/EBUSD_COLLECT.md).
+
 Zainstaluj i skonfiguruj `ebusd` (https://github.com/john30/ebusd) osobno,
 z wyjściem po MQTT:
 

@@ -1,0 +1,107 @@
+# Copyright (c) 2026 cr3pt. BSD-3-Clause with Commons Clause (no selling). See LICENSE.
+# SPDX-License-Identifier: BSD-3-Clause AND LicenseRef-Commons-Clause
+
+import os
+import shutil
+import socketserver
+import subprocess
+import tarfile
+import threading
+from pathlib import Path
+
+import pytest
+
+SCRIPT = Path(__file__).resolve().parent.parent / "tools" / "ebusd_collect.sh"
+
+pytestmark = pytest.mark.skipif(
+    shutil.which("bash") is None or shutil.which("ebusctl") is not None,
+    reason="test używa bash /dev/tcp (bez ebusctl)",
+)
+
+RESPONSES = {
+    "state": "signal acquired, 45 symbols/sec (197 max), 3 masters",
+    "info": "version: ebusd 23.3.p20231119\nsignal: acquired\naddress 08: slave #25, scanned \"MF=Wolf;ID=BAI00\"",
+    "scan result": "08;Wolf;BAI00;0204;9602",
+    "find -a -F circuit,name,fields": "bai,FlowTemp,FlowTemp=45.5",
+    "find -a -V": "bai FlowTemp temp=45.5 °C",
+    "log": "main: notice\nnetwork: notice\nbus: notice\nupdate: notice\nother: notice",
+    "grab": "done",
+    "grab result all": "3008b5100100 / 0101 = 12",
+    "grab result decode": "3008b5100100 / 0101 = 12",
+    "raw": "done",
+    "log bus info": "done",
+    "log bus notice": "done",
+}
+
+
+class FakeEbusd(socketserver.StreamRequestHandler):
+    commands: list[str] = []
+
+    def handle(self):
+        line = self.rfile.readline().decode().strip()
+        FakeEbusd.commands.append(line)
+        body = RESPONSES.get(line, "ERR: command not found")
+        self.wfile.write((body + "\n\n").encode())
+
+
+@pytest.fixture
+def fake_ebusd():
+    FakeEbusd.commands = []
+    server = socketserver.ThreadingTCPServer(("127.0.0.1", 0), FakeEbusd)
+    server.daemon_threads = True
+    t = threading.Thread(target=server.serve_forever, daemon=True)
+    t.start()
+    yield server.server_address[1]
+    server.shutdown()
+    server.server_close()
+
+
+def test_collect_creates_archive_and_restores_state(fake_ebusd, tmp_path):
+    logfile = tmp_path / "ebusd.log"
+    logfile.write_text("")
+    out = tmp_path / "out"
+    env = dict(os.environ, XDG_RUNTIME_DIR=str(tmp_path))
+    proc = subprocess.run(
+        ["bash", str(SCRIPT), "-p", str(fake_ebusd), "-d", "2s", "-s", "0", "-l", str(logfile), "-o", str(out)],
+        stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60, env=env,
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert "starszy niż 26.1" in proc.stderr
+
+    archives = list(out.glob("ebusd_collect_*.tar.gz"))
+    assert len(archives) == 1
+    with tarfile.open(archives[0]) as tar:
+        names = {Path(n).name for n in tar.getnames()}
+        prefix = archives[0].name.removesuffix(".tar.gz")
+        info = tar.extractfile(f"{prefix}/info.txt").read().decode()
+        grab = tar.extractfile(f"{prefix}/grab.txt").read().decode()
+    for expected in ("info.txt", "scan.txt", "find.csv", "grab.txt", "grab_end.txt",
+                     "grab_decode_end.txt", "markers.tsv", "meta.txt", "ebusd.log"):
+        assert expected in names
+    assert "ebusd 23.3" in info
+    assert "3008b5100100" in grab
+
+    # surowy ruch włączony i wyłączony, poziom logu przywrócony
+    assert FakeEbusd.commands.count("raw") == 2
+    assert "log bus info" in FakeEbusd.commands
+    assert "log bus notice" in FakeEbusd.commands
+    assert not (tmp_path / "ebusd_collect.current").exists()
+
+
+def test_mark_appends_to_running_collection(tmp_path):
+    run_dir = tmp_path / "ebusd_collect_x"
+    run_dir.mkdir()
+    (tmp_path / "ebusd_collect.current").write_text(str(run_dir))
+    env = dict(os.environ, XDG_RUNTIME_DIR=str(tmp_path))
+    proc = subprocess.run(["bash", str(SCRIPT), "mark", "CWU 50->55"],
+                          capture_output=True, text=True, timeout=10, env=env)
+    assert proc.returncode == 0, proc.stderr
+    assert "\tCWU 50->55" in (run_dir / "markers.tsv").read_text()
+
+
+def test_unreachable_ebusd_fails(tmp_path):
+    env = dict(os.environ, XDG_RUNTIME_DIR=str(tmp_path))
+    proc = subprocess.run(["bash", str(SCRIPT), "-p", "1", "-d", "1s", "-o", str(tmp_path)],
+                          stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30, env=env)
+    assert proc.returncode != 0
+    assert "brak połączenia" in proc.stderr
