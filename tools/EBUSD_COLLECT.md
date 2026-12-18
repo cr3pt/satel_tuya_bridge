@@ -55,7 +55,7 @@ grzewczej. Każdą zmianę oznacz, wtedy da się powiązać bajty z parametrem:
 
 - w terminalu, w którym działa skrypt: wpisz notatkę i naciśnij Enter,
   np. `CWU 50->55`,
-- z innego terminala (np. gdy skrypt działa w tle przez `nohup`):
+- z innego terminala albo gdy skrypt działa w tle (`-b`):
 
   ```bash
   tools/ebusd_collect.sh mark "tryb grzania: auto -> komfort"
@@ -63,13 +63,24 @@ grzewczej. Każdą zmianę oznacz, wtedy da się powiązać bajty z parametrem:
 
 Najlepiej zmieniać jedną rzecz naraz i odczekać 2–3 minuty przed następną.
 
-## Długie zbieranie w tle
+## Zbieranie w tle (bez trzymania sesji SSH)
+
+Dodaj `-b`: skrypt sprawdzi połączenie z ebusd, pokaże pierwsze komunikaty
+i wróci do konsoli, a zbieranie leci dalej po wylogowaniu.
 
 ```bash
-nohup sudo tools/ebusd_collect.sh -d 2d -o ~/ebusd_dane > ~/ebusd_collect.out 2>&1 &
+sudo tools/ebusd_collect.sh -b -d 24h -c ebusd -o ~/ebusd_dane
+
+sudo tools/ebusd_collect.sh status            # postęp i ostatnie wpisy collect.log
+sudo tools/ebusd_collect.sh mark "CWU 50->55" # znacznik zdarzenia
+sudo tools/ebusd_collect.sh stop              # zakończ wcześniej i spakuj
 ```
 
-`Ctrl+C` (albo `kill` procesu) kończy wcześniej, a archiwum i tak powstaje.
+Gdy skrypt działa przez `sudo`, `status`, `mark` i `stop` też wywołuj przez
+`sudo`. Wyjście konsoli zapisuje się w `ebusd_collect_*.out` obok archiwum.
+Na raz może działać tylko jedno zbieranie.
+
+Bez `-b`: `Ctrl+C` kończy wcześniej, a archiwum i tak powstaje.
 
 ## Opcje
 
@@ -86,6 +97,7 @@ nohup sudo tools/ebusd_collect.sh -d 2d -o ~/ebusd_dane > ~/ebusd_collect.out 2>
 | `-s`, `--snapshot` | co ile zrzuty `find`/`grab` (`0` = wyłącz) | `15m` |
 | `-m`, `--mqtt` | `HOST[:PORT]` brokera do nagrania `ebusd/#` (używa `mosquitto_sub`, a gdy go nie ma - obrazu `eclipse-mosquitto:2` w Dockerze) | – |
 | `--mqtt-prefix` | prefiks tematów ebusd | `ebusd` |
+| `-b`, `--background` | uruchom w tle (można zamknąć sesję) | – |
 | `-f`, `--force` | zbieraj mimo braku sygnału z magistrali | – |
 
 `--raw messages` loguje każdy kompletny telegram i w zupełności wystarcza

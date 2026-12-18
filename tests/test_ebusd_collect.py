@@ -66,7 +66,7 @@ def test_collect_creates_archive_and_restores_state(fake_ebusd, tmp_path):
     logfile = tmp_path / "ebusd.log"
     logfile.write_text("")
     out = tmp_path / "out"
-    env = dict(os.environ, XDG_RUNTIME_DIR=str(tmp_path))
+    env = dict(os.environ, EBUSD_COLLECT_STATE_DIR=str(tmp_path))
     proc = subprocess.run(
         ["bash", str(SCRIPT), "-p", str(fake_ebusd), "-d", "2s", "-s", "0", "-l", str(logfile), "-o", str(out)],
         stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60, env=env,
@@ -101,7 +101,7 @@ def test_mark_appends_to_running_collection(tmp_path):
     run_dir = tmp_path / "ebusd_collect_x"
     run_dir.mkdir()
     (tmp_path / "ebusd_collect.current").write_text(str(run_dir))
-    env = dict(os.environ, XDG_RUNTIME_DIR=str(tmp_path))
+    env = dict(os.environ, EBUSD_COLLECT_STATE_DIR=str(tmp_path))
     proc = subprocess.run(["bash", str(SCRIPT), "mark", "CWU 50->55"],
                           capture_output=True, text=True, timeout=10, env=env)
     assert proc.returncode == 0, proc.stderr
@@ -109,7 +109,7 @@ def test_mark_appends_to_running_collection(tmp_path):
 
 
 def test_unreachable_ebusd_fails(tmp_path):
-    env = dict(os.environ, XDG_RUNTIME_DIR=str(tmp_path))
+    env = dict(os.environ, EBUSD_COLLECT_STATE_DIR=str(tmp_path))
     proc = subprocess.run(["bash", str(SCRIPT), "-p", "1", "-d", "1s", "-o", str(tmp_path)],
                           stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30, env=env)
     assert proc.returncode != 0
@@ -119,7 +119,7 @@ def test_unreachable_ebusd_fails(tmp_path):
 def _run(port, tmp_path, *extra, duration="2s", env_extra=None):
     logfile = tmp_path / "ebusd.log"
     logfile.touch()
-    env = dict(os.environ, XDG_RUNTIME_DIR=str(tmp_path), **(env_extra or {}))
+    env = dict(os.environ, EBUSD_COLLECT_STATE_DIR=str(tmp_path), **(env_extra or {}))
     return subprocess.run(
         ["bash", str(SCRIPT), "-p", str(port), "-d", duration, "-s", "0", "-r", "off",
          "-l", str(logfile), "-o", str(tmp_path / "out"), *extra],
@@ -179,3 +179,39 @@ def test_mqtt_without_client_reports_error(fake_ebusd, tmp_path):
     proc = _run(fake_ebusd, tmp_path, "-m", "192.168.1.50")
     assert proc.returncode == 0, proc.stderr
     assert "BŁĄD: nie nagram MQTT z brokera 192.168.1.50:1883" in proc.stderr
+
+
+def test_background_status_and_stop(fake_ebusd, tmp_path):
+    env = dict(os.environ, EBUSD_COLLECT_STATE_DIR=str(tmp_path))
+    logfile = tmp_path / "ebusd.log"
+    logfile.touch()
+    out = tmp_path / "out"
+    start = subprocess.run(
+        ["bash", str(SCRIPT), "-b", "-p", str(fake_ebusd), "-d", "1h", "-s", "0", "-r", "off",
+         "-l", str(logfile), "-o", str(out)],
+        stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30, env=env,
+    )
+    assert start.returncode == 0, start.stderr
+    assert "Działa w tle" in start.stderr
+
+    # drugie zbieranie naraz jest odrzucane
+    again = subprocess.run(["bash", str(SCRIPT), "-p", str(fake_ebusd), "-d", "1s", "-o", str(out)],
+                           stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30, env=env)
+    assert again.returncode != 0 and "już trwa" in again.stderr
+
+    status = subprocess.run(["bash", str(SCRIPT), "status"], capture_output=True, text=True, timeout=10, env=env)
+    assert status.returncode == 0 and "Zbieranie trwa" in status.stderr
+
+    stop = subprocess.run(["bash", str(SCRIPT), "stop"], capture_output=True, text=True, timeout=150, env=env)
+    assert stop.returncode == 0, stop.stderr
+    assert "Gotowe:" in stop.stderr
+    assert len(list(out.glob("ebusd_collect_*.tar.gz"))) == 1
+    assert len(list(out.glob("ebusd_collect_*.out"))) == 1
+
+
+def test_background_start_error_is_reported(tmp_path):
+    env = dict(os.environ, EBUSD_COLLECT_STATE_DIR=str(tmp_path))
+    proc = subprocess.run(["bash", str(SCRIPT), "-b", "-p", "1", "-o", str(tmp_path / "out")],
+                          stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30, env=env)
+    assert proc.returncode != 0
+    assert "brak połączenia" in proc.stderr and "nie wystartowało" in proc.stderr
