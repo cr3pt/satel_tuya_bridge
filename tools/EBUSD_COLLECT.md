@@ -84,7 +84,7 @@ nohup sudo tools/ebusd_collect.sh -d 2d -o ~/ebusd_dane > ~/ebusd_collect.out 2>
 | `-j`, `--journal` | log z journald (jednostka) | – |
 | `-r`, `--raw` | `messages`, `bytes` albo `off` | `messages` |
 | `-s`, `--snapshot` | co ile zrzuty `find`/`grab` (`0` = wyłącz) | `15m` |
-| `-m`, `--mqtt` | `HOST[:PORT]` brokera do nagrania `ebusd/#` | – |
+| `-m`, `--mqtt` | `HOST[:PORT]` brokera do nagrania `ebusd/#` (używa `mosquitto_sub`, a gdy go nie ma - obrazu `eclipse-mosquitto:2` w Dockerze) | – |
 | `--mqtt-prefix` | prefiks tematów ebusd | `ebusd` |
 | `-f`, `--force` | zbieraj mimo braku sygnału z magistrali | – |
 

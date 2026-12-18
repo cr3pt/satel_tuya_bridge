@@ -155,3 +155,27 @@ def test_signal_loss_during_collection_is_logged(fake_ebusd, tmp_path):
         signal = tar.extractfile(f"{prefix}/signal.tsv").read().decode()
     assert "utrata sygnału" in collect_log
     assert "nosignal" in signal
+
+
+def test_mqtt_uses_given_broker(fake_ebusd, tmp_path):
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    stub = bindir / "mosquitto_sub"
+    stub.write_text('#!/bin/sh\necho "2026-12-18T17:00:00+0100 ebusd/bai/FlowTemp 45.5 args: $*"\nexec sleep 30\n')
+    stub.chmod(0o755)
+    proc = _run(fake_ebusd, tmp_path, "-m", "192.168.1.50:1884", duration="1s",
+                env_extra={"PATH": f"{bindir}:{os.environ['PATH']}"})
+    assert proc.returncode == 0, proc.stderr
+    assert "brokera 192.168.1.50:1884" in proc.stderr
+    assert "mqtt.log bez wiadomości" not in proc.stderr
+    archive = next((tmp_path / "out").glob("*.tar.gz"))
+    with tarfile.open(archive) as tar:
+        mqtt = tar.extractfile(f"{archive.name.removesuffix('.tar.gz')}/mqtt.log").read().decode()
+    assert "-h 192.168.1.50 -p 1884 -t ebusd/#" in mqtt
+
+
+@pytest.mark.skipif(bool(shutil.which("mosquitto_sub") or shutil.which("docker")), reason="wymaga braku klienta MQTT")
+def test_mqtt_without_client_reports_error(fake_ebusd, tmp_path):
+    proc = _run(fake_ebusd, tmp_path, "-m", "192.168.1.50")
+    assert proc.returncode == 0, proc.stderr
+    assert "BŁĄD: nie nagram MQTT z brokera 192.168.1.50:1883" in proc.stderr
