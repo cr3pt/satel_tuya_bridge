@@ -28,6 +28,8 @@ MQTT_PORT="1883"
 MQTT_PREFIX="ebusd"
 CMD_TIMEOUT=30
 STATE_FILE="${XDG_RUNTIME_DIR:-/tmp}/ebusd_collect.current"
+MQTT_IMAGE="eclipse-mosquitto:2"
+MQTT_CONTAINER=""
 FORCE=0
 SIGNAL_CHECK_S="${EBUSD_COLLECT_SIGNAL_CHECK:-60}"
 COLLECT_LOG=""
@@ -48,7 +50,7 @@ Opcje:
   -r, --raw TRYB          surowy ruch: messages (domyślnie), bytes (każdy bajt,
                           bardzo duży log - tylko na krótko) albo off
   -s, --snapshot CZAS     co ile zrzucać wartości i nieznane komunikaty (domyślnie 15m, 0 = wyłącz)
-  -m, --mqtt HOST[:PORT]  dodatkowo nagrywaj tematy MQTT ebusd (wymaga mosquitto_sub)
+  -m, --mqtt HOST[:PORT]  dodatkowo nagrywaj tematy MQTT ebusd (mosquitto_sub albo Docker)
       --mqtt-prefix P     prefiks tematów ebusd w MQTT (domyślnie ebusd)
   -f, --force             zbieraj mimo braku sygnału z magistrali (no signal)
   -h, --help              ta pomoc
@@ -211,6 +213,9 @@ summarize() {
   if [[ -s "$OUT/signal.tsv" ]] && grep -qv $'\tok\t' "$OUT/signal.tsv"; then
     log "PROBLEM: w trakcie zbierania były przerwy w sygnale lub połączeniu (signal.tsv)"; problems=$((problems + 1))
   fi
+  if [[ -n "$MQTT_HOST" ]] && ! grep -q "^[0-9]" "$OUT/mqtt.log" 2>/dev/null; then
+    log "PROBLEM: mqtt.log bez wiadomości z $MQTT_HOST:$MQTT_PORT ($MQTT_PREFIX/#)"; problems=$((problems + 1))
+  fi
   if [[ ! -s "$OUT/markers.tsv" ]]; then
     log "Uwaga: brak znaczników zdarzeń - trudniej będzie powiązać bajty z nastawami"
   fi
@@ -226,6 +231,7 @@ finish() {
   FINISHED=1
   log "Kończę zbieranie..."
   for pid in "${PIDS[@]}"; do kill "$pid" 2>/dev/null; done
+  [[ -n "$MQTT_CONTAINER" ]] && docker rm -f "$MQTT_CONTAINER" >/dev/null 2>&1
   wait 2>/dev/null
 
   save_cmd "$OUT/info_end.txt" info
@@ -337,12 +343,27 @@ fi
 
 # --- MQTT (opcjonalnie) -----------------------------------------------------
 if [[ -n "$MQTT_HOST" ]]; then
+  MQTT_ARGS=(-h "$MQTT_HOST" -p "$MQTT_PORT" -t "$MQTT_PREFIX/#" -v -F '%I %t %p')
   if have mosquitto_sub; then
-    mosquitto_sub -h "$MQTT_HOST" -p "$MQTT_PORT" -t "$MQTT_PREFIX/#" -v -F '%I %t %p' >"$OUT/mqtt.log" 2>&1 &
+    mosquitto_sub "${MQTT_ARGS[@]}" >"$OUT/mqtt.log" 2>&1 &
     PIDS+=($!)
-    log "Nagrywam MQTT $MQTT_HOST:$MQTT_PORT $MQTT_PREFIX/#"
+    log "Nagrywam MQTT z brokera $MQTT_HOST:$MQTT_PORT, tematy $MQTT_PREFIX/#"
+  elif have docker; then
+    # Brak klienta na hoście: ten sam obraz co broker w docker-compose.yml.
+    MQTT_CONTAINER="ebusd_collect_mqtt_$$"
+    docker run --rm --name "$MQTT_CONTAINER" --network host "$MQTT_IMAGE" \
+      mosquitto_sub "${MQTT_ARGS[@]}" >"$OUT/mqtt.log" 2>&1 &
+    PIDS+=($!)
+    log "Brak mosquitto_sub na hoście - nagrywam MQTT z brokera $MQTT_HOST:$MQTT_PORT przez Dockera ($MQTT_IMAGE)"
   else
-    log "Uwaga: brak mosquitto_sub - pomijam nagrywanie MQTT"
+    log "BŁĄD: nie nagram MQTT z brokera $MQTT_HOST:$MQTT_PORT - brak mosquitto_sub (sudo apt install mosquitto-clients) i brak Dockera. Zbieranie z ebusd trwa dalej."
+    MQTT_HOST=""
+  fi
+  if [[ -n "$MQTT_HOST" ]]; then
+    sleep 5
+    if grep -qiE 'error|refused|unable|not found|no such' "$OUT/mqtt.log" 2>/dev/null; then
+      log "BŁĄD: klient MQTT nie działa: $(grep -m1 -iE 'error|refused|unable|not found|no such' "$OUT/mqtt.log")"
+    fi
   fi
 fi
 
