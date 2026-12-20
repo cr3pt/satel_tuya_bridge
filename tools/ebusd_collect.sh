@@ -50,7 +50,8 @@ Opcje:
   -d, --duration CZAS     czas zbierania: 90s, 30m, 6h, 2d (domyślnie 24h)
   -o, --out KATALOG       gdzie zapisać wyniki (domyślnie bieżący katalog)
   -l, --logfile PLIK      plik logu ebusd (domyślnie /var/log/ebusd.log, jeśli jest)
-  -c, --docker KONTENER   log ebusd z kontenera Docker (docker logs)
+  -c, --docker KONTENER   log ebusd z kontenera Docker (NAZWA kontenera; bez -c
+                          wykrywany sam, jeśli działa jeden kontener z obrazu ebusd)
   -j, --journal JEDNOSTKA log ebusd z journald (np. ebusd)
   -r, --raw TRYB          surowy ruch: messages (domyślnie), bytes (każdy bajt,
                           bardzo duży log - tylko na krótko) albo off
@@ -166,6 +167,18 @@ SNAPSHOT_S="$(to_seconds "$SNAPSHOT_EVERY")" || die "zły format czasu: $SNAPSHO
 [[ "$PORT" =~ ^[0-9]+$ ]] || die "zły port: $PORT"
 case "$RAW_MODE" in messages|bytes|off) ;; *) die "--raw: messages, bytes albo off" ;; esac
 if [[ "$MQTT_HOST" == *:* ]]; then MQTT_PORT="${MQTT_HOST##*:}"; MQTT_HOST="${MQTT_HOST%:*}"; fi
+
+# Bez -c/-l/-j i bez /var/log/ebusd.log: jeśli działa dokładnie jeden
+# kontener z obrazu ebusd, bierzemy log z niego (np. kontener "ebus").
+if [[ -z "$LOGFILE$DOCKER_CONTAINER$JOURNAL_UNIT" && ! -r /var/log/ebusd.log ]] && have docker; then
+  mapfile -t found < <(docker ps --format '{{.Names}} {{.Image}}' 2>/dev/null | awk '$2 ~ /ebusd/ {print $1}')
+  if [[ ${#found[@]} -eq 1 ]]; then
+    DOCKER_CONTAINER="${found[0]}"
+    log "Wykryto kontener ebusd: $DOCKER_CONTAINER"
+  elif [[ ${#found[@]} -gt 1 ]]; then
+    die "kilka kontenerów ebusd (${found[*]}) - wskaż jeden przez -c"
+  fi
+fi
 
 # Zła nazwa kontenera dawała pusty log dopiero w podsumowaniu po dobie.
 if [[ -n "$DOCKER_CONTAINER" ]]; then
