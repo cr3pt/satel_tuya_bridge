@@ -1881,6 +1881,9 @@ class TestMainTabs:
         assert 'id="saveMapBtn"' in edit and 'id="modeEditBtn"' in edit
         assert 'id="view3dBtn"' in live and 'id="rotRightBtn"' in live and 'id="importMapBtn"' not in live
         assert 'id="importMapBtn"' in edit and 'id="view3dBtn"' not in edit
+        # Drzwi/okna/brama jako otwory w ścianach w 3D; brama dostępna w palecie edycji.
+        assert "opening3d" in live and "OPENING_TYPES" in live
+        assert 'data-furniture="gate"' in edit
 
     async def test_energy_tab_hides_configuration(self, client):
         auth = _basic_auth_header("test_haslo_123")
