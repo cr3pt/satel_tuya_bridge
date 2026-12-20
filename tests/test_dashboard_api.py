@@ -1884,6 +1884,8 @@ class TestMainTabs:
         # Drzwi/okna/brama jako otwory w ścianach w 3D; brama dostępna w palecie edycji.
         assert "opening3d" in live and "OPENING_TYPES" in live
         assert 'data-furniture="gate"' in edit
+        # Stan ogrzewania pomieszczenia (grzeje / osiągnięta) na mapie.
+        assert "function roomHeatState" in live and "heat-state" in live
 
     async def test_energy_tab_hides_configuration(self, client):
         auth = _basic_auth_header("test_haslo_123")
