@@ -147,6 +147,16 @@
   <div id="discoveredTopics" style="font-size: 12.5px; color: var(--muted);"></div>
 </div>
 
+<div class="section" id="controlsSection">
+  <h2>Sterowanie (bezpieczna lista)</h2>
+  <div class="section-hint">
+    Zapis tylko parametrów sprawdzonych na magistrali, w zakresie z bezpiecznej listy.
+    Zapis uznajemy za udany dopiero po odczycie zwrotnym z modułu.
+  </div>
+  <div id="controlsRows"></div>
+  <div id="controlsMsg" class="msg-box"></div>
+</div>
+
 <div class="section" id="sensorsSection">
   <div class="field-group">
     <label>Czujniki</label>
@@ -384,6 +394,55 @@ document.getElementById('discoverStopBtn').addEventListener('click', async () =>
 });
 
 pollDiscoverStatus();
+
+function renderControls(controls) {
+  const box = document.getElementById('controlsRows');
+  box.textContent = '';
+  if (!controls.length) { box.textContent = 'Brak dostępnych sterowań.'; return; }
+  for (const c of controls) {
+    const row = document.createElement('div');
+    row.className = 'sensor-row';
+    const label = document.createElement('span');
+    label.style.flex = '1';
+    label.textContent = `${c.label} (${c.min}-${c.max} ${c.unit})`;
+    const input = document.createElement('input');
+    input.type = 'number';
+    input.min = c.min; input.max = c.max; input.step = c.step;
+    input.style.maxWidth = '100px';
+    input.disabled = !c.enabled;
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.textContent = c.enabled ? 'Ustaw' : 'Wyłączone';
+    btn.disabled = !c.enabled;
+    btn.addEventListener('click', async () => {
+      btn.disabled = true;
+      showMsg('controlsMsg', true, 'Zapis i odczyt zwrotny - do ~30 s...');
+      try {
+        const resp = await authorizedFetch(`/api/plugins/ebus/controls/${encodeURIComponent(c.id)}`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ value: input.value }),
+        });
+        const data = await resp.json();
+        if (resp.ok) showMsg('controlsMsg', true, `${c.label}: potwierdzone ${data.readback} ${c.unit}. ${c.note || ''}`);
+        else showMsg('controlsMsg', false, data.error || 'Błąd zapisu');
+      } catch (e) {
+        showMsg('controlsMsg', false, 'Błąd komunikacji z serwerem: ' + e);
+      } finally {
+        btn.disabled = false;
+      }
+    });
+    row.append(label, input, btn);
+    box.append(row);
+  }
+}
+
+(async () => {
+  try {
+    renderControls(await (await fetch('/api/plugins/ebus/controls')).json());
+  } catch (e) {
+    document.getElementById('controlsRows').textContent = 'Nie udało się wczytać sterowań: ' + e;
+  }
+})();
 </script>
 </body>
 </html>

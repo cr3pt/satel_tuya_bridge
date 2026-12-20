@@ -699,6 +699,23 @@ każdego pola z osobna**. Pola tekstowe (np. status palnika: `"heating"` /
 MQTT, ale NIE do wykresu historycznego (wymaga liczby) ani do Tuya, jeśli
 DP po stronie Tuya oczekuje typu liczbowego.
 
+### Sterowanie nastawami (bezpieczna lista)
+
+Na stronie wtyczki eBUS jest sekcja **Sterowanie**. Można tam zapisać tylko
+parametry, których zapis podpatrzono na magistrali i przetestowano z odczytem
+zwrotnym (lista `SAFE_CONTROLS` w `bridge/ebus_control.py`). Na razie jest to:
+
+| id | parametr | zakres | zapis | potwierdzenie |
+|---|---|---|---|---|
+| `room_setpoint` | zadana temperatura pokojowa RM-2 / BM-2 (param 0x0117) | 15-25 °C co 0,5 | `ebusd/rm2/TempRoomSet/set` (85, 5023) | `ebusd/bm/Temp_ECO_ABS` (85, 5022) |
+
+Wymaga definicji `w,rm2,TempRoomSet` w `75.csv` ebusd. ebusd przy tym zapisie
+zgłasza `read timeout` (BM-2 tylko potwierdza telegram) - to normalne, o
+powodzeniu decyduje odczyt zwrotny, ponawiany do 4 razy. Między zapisami tego
+samego parametru musi minąć 10 s. Panel RM-2 przejmuje nową wartość z BM-2 po
+kilku-kilkunastu minutach. API: `GET /api/plugins/ebus/controls`,
+`POST /api/plugins/ebus/controls/<id>` z `{"value": 21.5}` (wymaga logowania).
+
 ### Tryb `--mqttjson` ebusd (kilka pól na jeden temat)
 
 Domyślnie ebusd publikuje **jedno pole na jeden temat MQTT**, czystym

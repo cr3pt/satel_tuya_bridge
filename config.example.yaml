@@ -214,6 +214,12 @@ ebus:
 
   sensors_file: "sensors.yaml"
 
+  # Sterowanie (zapis) - tylko parametry z bezpiecznej listy w bridge/ebus_control.py.
+  # Tu można je wyłączyć albo zawęzić zakres, nigdy rozszerzyć.
+  # ebusd_prefix: "ebusd"
+  # controls:
+  #   room_setpoint: {enabled: true, min: 18, max: 23}
+
 dashboard:
   db_path: "bridge_history.db"
 
