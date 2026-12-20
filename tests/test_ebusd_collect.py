@@ -392,3 +392,31 @@ def test_docker_container_restart_reenables_raw(fake_ebusd, tmp_path):
         names = tar.getnames()
     assert "run 1" in log and "run 2" in log
     assert not any(n.endswith(".raw_toggled") for n in names)
+
+
+@pytest.mark.skipif(os.geteuid() != 0 or not shutil.which("setpriv"), reason="wymaga roota i setpriv")
+def test_status_sees_collection_started_by_another_user():
+    # Zbieranie przez sudo (proces roota), status bez sudo: kill -0 daje EPERM,
+    # a proces żyje - nie wolno go uznać za martwy ani usunąć pliku stanu.
+    import tempfile
+    base = Path(tempfile.mkdtemp(prefix="ebusd_collect_test_"))  # tmp_path pytesta jest 0700
+    try:
+        base.chmod(0o777)
+        state = base / "ebusd_collect.current"
+        state.write_text(f"{base}/zbieranie\n1\n")
+        state.chmod(0o644)
+        script = base / "ebusd_collect.sh"
+        shutil.copy(SCRIPT, script)
+        script.chmod(0o755)
+        env = dict(os.environ, EBUSD_COLLECT_STATE_DIR=str(base))
+        as_nobody = ["setpriv", "--reuid=65534", "--regid=65534", "--clear-groups", "bash", str(script)]
+        status = subprocess.run(as_nobody + ["status"], capture_output=True, text=True, timeout=10, env=env, cwd=base)
+        assert status.returncode == 0, status.stderr
+        assert "Zbieranie trwa (PID 1)" in status.stderr
+        assert "sudo" in status.stderr
+        stop = subprocess.run(as_nobody + ["stop"], capture_output=True, text=True, timeout=10, env=env, cwd=base)
+        assert stop.returncode != 0
+        assert "sudo" in stop.stderr and "stop" in stop.stderr
+        assert state.exists()
+    finally:
+        shutil.rmtree(base, ignore_errors=True)
