@@ -301,3 +301,44 @@ def test_docker_container_autodetected_by_image(fake_ebusd, tmp_path):
     with tarfile.open(archive) as tar:
         log = tar.extractfile(f"{archive.name.removesuffix('.tar.gz')}/ebusd.log").read().decode()
     assert "<aa" in log
+
+
+def test_background_start_not_failed_by_error_text_in_mqtt_payload(fake_ebusd, tmp_path):
+    # Treść wiadomości ebusd ze słowem "error" nie może zatrzymać startu w tle.
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    stub = bindir / "mosquitto_sub"
+    stub.write_text('#!/bin/sh\necho \'2026-12-20T06:23:30+0000 ebusd/scan.08 "error: ERR: argument value out of valid range"\'\n'
+                    'exec sleep 300\n')
+    stub.chmod(0o755)
+    env = dict(os.environ, EBUSD_COLLECT_STATE_DIR=str(tmp_path), PATH=f"{bindir}:{os.environ['PATH']}")
+    logfile = tmp_path / "ebusd.log"
+    logfile.touch()
+    out = tmp_path / "out"
+    start = subprocess.run(["bash", str(SCRIPT), "-b", "-p", str(fake_ebusd), "-d", "1h", "-s", "0", "-r", "off",
+                            "-l", str(logfile), "-m", "127.0.0.1", "-o", str(out)],
+                           stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=90, env=env)
+    try:
+        assert start.returncode == 0, start.stderr
+        assert "Działa w tle" in start.stderr
+        assert "klient MQTT zgłasza problem" not in start.stderr
+    finally:
+        subprocess.run(["bash", str(SCRIPT), "stop"], capture_output=True, text=True, timeout=150, env=env)
+
+
+def test_stale_state_file_is_replaced(fake_ebusd, tmp_path):
+    # Plik stanu po przerwanym zbieraniu (martwy PID) nie może blokować nowego.
+    (tmp_path / "ebusd_collect.current").write_text(f"{tmp_path}/stary\n999999\n")
+    env = dict(os.environ, EBUSD_COLLECT_STATE_DIR=str(tmp_path))
+    logfile = tmp_path / "ebusd.log"
+    logfile.touch()
+    out = tmp_path / "out"
+    start = subprocess.run(["bash", str(SCRIPT), "-b", "-p", str(fake_ebusd), "-d", "1h", "-s", "0", "-r", "off",
+                            "-l", str(logfile), "-o", str(out)],
+                           stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=90, env=env)
+    try:
+        assert start.returncode == 0, start.stderr
+        status = subprocess.run(["bash", str(SCRIPT), "status"], capture_output=True, text=True, timeout=10, env=env)
+        assert "Zbieranie trwa" in status.stderr and str(out) in status.stderr
+    finally:
+        subprocess.run(["bash", str(SCRIPT), "stop"], capture_output=True, text=True, timeout=150, env=env)
