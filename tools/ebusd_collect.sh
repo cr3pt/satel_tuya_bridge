@@ -97,12 +97,25 @@ add_marker() {
   printf '%s\t%s\n' "$(date '+%Y-%m-%dT%H:%M:%S%z')" "$*" >>"$dir/markers.tsv"
 }
 
+# Czy proces żyje - także cudzy (np. zbieranie przez sudo, a status bez sudo):
+# kill -0 na procesie roota zwraca "Operation not permitted", więc dopytujemy /proc i ps.
+pid_alive() {
+  kill -0 "$1" 2>/dev/null && return 0
+  [[ -d "/proc/$1" ]] && return 0
+  ps -p "$1" >/dev/null 2>&1
+}
+
+# Czy proces należy do innego użytkownika (wtedy podpowiadamy sudo).
+pid_foreign() {
+  pid_alive "$1" && ! kill -0 "$1" 2>/dev/null
+}
+
 # Plik stanu: linia 1 - katalog zbierania, linia 2 - PID procesu.
 running_pid() {
   local pid
   [[ -r "$STATE_FILE" ]] || return 1
   pid="$(sed -n 2p "$STATE_FILE")"
-  [[ "$pid" =~ ^[0-9]+$ ]] && kill -0 "$pid" 2>/dev/null && echo "$pid"
+  [[ "$pid" =~ ^[0-9]+$ ]] && pid_alive "$pid" && echo "$pid"
 }
 
 # --- podkomendy mark / status / stop ----------------------------------------
@@ -121,6 +134,7 @@ case "${1:-}" in
     dir="$(sed -n 1p "$STATE_FILE")"
     if pid="$(running_pid)"; then
       log "Zbieranie trwa (PID $pid), katalog: $dir"
+      pid_foreign "$pid" && log "Proces należy do innego użytkownika (start przez sudo) - zatrzymanie: sudo $0 stop"
       [[ -f "$dir/meta.txt" ]] && grep -E '^(start|czas):' "$dir/meta.txt" >&2
       [[ -f "$dir/ebusd.log" ]] && log "ebusd.log: $(du -h "$dir/ebusd.log" | cut -f1)"
       log "Znaczniki: $(wc -l <"$dir/markers.tsv" 2>/dev/null || echo 0)"
@@ -132,10 +146,10 @@ case "${1:-}" in
   stop)
     pid="$(running_pid)" || die "nie trwa żadne zbieranie w tle"
     dir="$(sed -n 1p "$STATE_FILE")"
-    kill -TERM "$pid" 2>/dev/null || die "nie mogę zatrzymać PID $pid (zbieranie przez sudo? użyj sudo)"
+    kill -TERM "$pid" 2>/dev/null || die "nie mogę zatrzymać PID $pid - zbieranie uruchomiono przez sudo, użyj: sudo $0 stop"
     log "Kończę zbieranie (PID $pid), pakowanie może potrwać chwilę..."
-    for _ in $(seq 1 120); do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
-    if kill -0 "$pid" 2>/dev/null; then die "proces $pid wciąż działa - sprawdź $dir/collect.log"; fi
+    for _ in $(seq 1 120); do pid_alive "$pid" || break; sleep 1; done
+    if pid_alive "$pid"; then die "proces $pid wciąż działa - sprawdź $dir/collect.log"; fi
     [[ -f "$dir.tar.gz" ]] && log "Gotowe: $dir.tar.gz" || log "Brak archiwum - sprawdź $dir/collect.log"
     exit 0 ;;
 esac
