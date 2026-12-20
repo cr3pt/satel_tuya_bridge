@@ -229,3 +229,76 @@ class EbusMqttListener:
         if isinstance(field_value, dict) and "value" in field_value:
             return field_value["value"]
         return field_value
+
+
+def snapshot_topics(mqtt_host: str, mqtt_port: int = 1883, topic_prefix: str = "ebusd",
+                    seconds: float = 3.0) -> dict[str, str]:
+    """Wczytuje to, co broker trzyma dla ebusd (wiadomości retained przychodzą od razu po
+    subskrypcji) plus to, co ebusd opublikuje w ciągu `seconds`. Zwraca temat -> wartość."""
+    values: dict[str, str] = {}
+    lock = threading.Lock()
+
+    def _on_message(client, userdata, msg) -> None:
+        with lock:
+            if len(values) < MAX_DISCOVERED_VALUES or msg.topic in values:
+                values[msg.topic] = (msg.payload or b"").decode(errors="replace").strip()[:MAX_VALUE_PREVIEW]
+
+    client = mqtt.Client(callback_api_version=mqtt.CallbackAPIVersion.VERSION2)
+    client.on_message = _on_message
+    try:
+        client.connect(mqtt_host, mqtt_port, keepalive=max(int(seconds) + 10, 15))
+    except OSError as exc:
+        raise ConnectionError(f"Nie udało się połączyć z brokerem MQTT {mqtt_host}:{mqtt_port}: {exc}") from exc
+    client.subscribe(f"{topic_prefix}/#")
+    client.loop_start()
+    try:
+        time.sleep(seconds)
+    finally:
+        client.loop_stop()
+        client.disconnect()
+    with lock:
+        return dict(values)
+
+
+def _is_command_topic(topic: str) -> bool:
+    return topic.rsplit("/", 1)[-1] in ("get", "set", "list")
+
+
+class EbusTopicCatalog:
+    """Zapamiętana lista tematów ebusd (dokument 'ebus_topics' w ConfigStore).
+
+    Broker MQTT przechowuje tylko OSTATNIĄ wartość tematów publikowanych z flagą retain -
+    bez historii. Katalog pozwala pokazać tematy od razu, bez czekania na nasłuch."""
+
+    DOC = "ebus_topics"
+    MAX_TOPICS = 5000
+
+    def __init__(self, store):
+        self.store = store
+        self._lock = threading.Lock()
+
+    def load(self) -> dict:
+        data = self.store.get(self.DOC) or {}
+        topics = data.get("topics") if isinstance(data.get("topics"), dict) else {}
+        return {
+            "topics": topics,
+            "last_snapshot": data.get("last_snapshot"),
+            "last_full_scan": data.get("last_full_scan"),
+        }
+
+    def merge(self, values: dict[str, str], *, full_scan: bool = False, now: float | None = None) -> dict:
+        now = time.time() if now is None else now
+        with self._lock:
+            data = self.load()
+            topics = data["topics"]
+            for topic, value in values.items():
+                if _is_command_topic(topic):
+                    continue
+                if topic not in topics and len(topics) >= self.MAX_TOPICS:
+                    continue
+                topics[topic] = {"value": value, "seen": now}
+            data["last_snapshot"] = now
+            if full_scan:
+                data["last_full_scan"] = now
+            self.store.set(self.DOC, data)
+            return data

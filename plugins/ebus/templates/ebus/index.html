@@ -143,18 +143,21 @@
 </div>
 
 <div class="section" id="discoverSection">
-  <h2>Wykrywanie czujników</h2>
+  <h2>Tematy ebusd w MQTT</h2>
   <div class="section-hint">
-    Nasłuch tematów MQTT, na które <code>ebusd</code> faktycznie coś
-    publikuje - to tylko PODPOWIEDŹ (pola publikowane rzadziej niż okno
-    nasłuchu mogą się nie pojawić). Nasłuch w tle działa do 5 minut i nie
-    blokuje strony - wykryte tematy dopisują się na bieżąco.
+    Tematy <code>ebusd</code> wczytują się same z brokera MQTT przy wejściu na stronę.
+    Broker trzyma tylko <strong>ostatnią wartość</strong> tematów publikowanych z flagą
+    <em>retain</em> - bez historii, więc wykresy powstają z tego, co bridge zapisuje od dodania czujnika.
+    Raz na dobę panel sam nasłuchuje 5 minut, żeby dopisać tematy bez <em>retain</em> i nowe pola;
+    ten sam nasłuch można uruchomić ręcznie.
   </div>
   <div class="discover-row">
-    <button type="button" class="secondary" id="discoverStartBtn">🔍 Rozpocznij nasłuch (5 min, w tle)</button>
+    <button type="button" class="secondary" id="catalogRefreshBtn">↻ Odczytaj z brokera</button>
+    <button type="button" class="secondary" id="discoverStartBtn">🔍 Pełny nasłuch teraz (5 min, w tle)</button>
     <button type="button" class="secondary" id="discoverStopBtn" style="display:none;">⏹ Zatrzymaj teraz</button>
     <span class="discover-status" id="discoverStatus"></span>
   </div>
+  <div class="discover-status" id="catalogInfo" style="margin-bottom:8px;"></div>
   <input type="text" id="topicFilter" class="topic-filter" placeholder="filtruj po nazwie (np. DhwSet, bm/)" hidden>
   <div id="discoveredTopics" style="font-size: 12.5px; color: var(--muted);"></div>
 </div>
@@ -388,15 +391,45 @@ function renderDiscoverStatus(status) {
     el.textContent = `Nasłuchuję... (${Math.round(status.elapsed_seconds || 0)}s / ${Math.round(status.duration_seconds || 0)}s)`;
     startBtn.style.display = 'none';
     stopBtn.style.display = '';
+    discoverWasRunning = true;
+    if (!pollTimer) pollTimer = setInterval(pollDiscoverStatus, 3000);
+    const topics = new Set([...(lastDiscover.topics || []), ...(status.topics || [])]);
+    lastDiscover = { topics: [...topics].sort(), values: { ...(lastDiscover.values || {}), ...(status.values || {}) } };
+    renderDiscoveredTopics();
   } else {
-    el.textContent = status.topics && status.topics.length ? 'Zakończono.' : '';
+    el.textContent = '';
     startBtn.style.display = '';
     stopBtn.style.display = 'none';
     if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+    if (discoverWasRunning) {
+      discoverWasRunning = false;
+      el.textContent = 'Nasłuch zakończony - tematy zapisane w katalogu.';
+      loadCatalog(false);
+    }
   }
-  lastDiscover = status || { topics: [], values: {} };
+}
+
+var discoverWasRunning = false;
+
+function fmtTs(ts) {
+  return ts ? new Date(ts * 1000).toLocaleString('pl-PL', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : 'jeszcze nie';
+}
+
+async function loadCatalog(refresh) {
+  const info = document.getElementById('catalogInfo');
+  info.textContent = 'Wczytuję tematy z brokera...';
+  try {
+    const data = await (await fetch('/api/plugins/ebus/topics' + (refresh ? '?refresh=1' : ''))).json();
+    const entries = Object.entries(data.topics || {});
+    lastDiscover = { topics: entries.map(e => e[0]).sort(), values: Object.fromEntries(entries.map(([t, v]) => [t, v.value])) };
+    info.textContent = `Tematów: ${entries.length} · odczyt z brokera: ${fmtTs(data.last_snapshot)} · ` +
+      `pełny nasłuch: ${fmtTs(data.last_full_scan)} (automatycznie co 24 h)` + (data.error ? ` · ❌ ${data.error}` : '');
+  } catch (e) {
+    info.textContent = '❌ Nie udało się wczytać tematów: ' + e;
+  }
   renderDiscoveredTopics();
 }
+document.getElementById('catalogRefreshBtn').addEventListener('click', () => loadCatalog(true));
 
 async function pollDiscoverStatus() {
   const resp = await fetch('/api/plugins/ebus/discover/status');
@@ -425,7 +458,7 @@ document.getElementById('discoverStopBtn').addEventListener('click', async () =>
   renderDiscoverStatus(await resp.json());
 });
 
-pollDiscoverStatus();
+loadCatalog(false).then(pollDiscoverStatus);
 
 function renderControls(controls) {
   const box = document.getElementById('controlsRows');
@@ -489,13 +522,28 @@ function configuredTopics() {
   return new Set(Array.from(document.querySelectorAll('#sensorsRows .s-topic')).map(i => i.value.trim()));
 }
 
-function addSensorFromTopic(topic) {
+function appendSensorForTopic(topic) {
   const existing = new Set(Array.from(document.querySelectorAll('#sensorsRows .s-name')).map(i => i.value.trim()));
   let name = sensorNameFromTopic(topic), n = 2;
   while (existing.has(name)) name = sensorNameFromTopic(topic) + '_' + (n++);
   addSensorRow({ name, label: topic.split('/').slice(-2).join(' '), mqtt_topic: topic,
                  targets: { history: true, mqtt_publish: false, tuya_virtual_device: false, tuya_dp: '' } });
+  return name;
+}
+
+function addSensorFromTopic(topic) {
+  const name = appendSensorForTopic(topic);
   showMsg('sensorsMsg', true, `Dodano "${name}" - kliknij "Zapisz czujniki", żeby zaczął się zapisywać do historii.`);
+  renderDiscoveredTopics();
+}
+
+function addAllShownTopics(topics) {
+  const have = configuredTopics();
+  const toAdd = topics.filter(t => !have.has(t));
+  toAdd.forEach(appendSensorForTopic);
+  showMsg('sensorsMsg', true, toAdd.length
+    ? `Dodano ${toAdd.length} czujników - kliknij "Zapisz czujniki", żeby zaczęły się zapisywać do historii.`
+    : 'Wszystkie pokazane tematy są już dodane.');
   renderDiscoveredTopics();
 }
 
@@ -510,8 +558,17 @@ function renderDiscoveredTopics() {
   const shown = topics.filter(t => !q || t.toLowerCase().includes(q));
   const have = configuredTopics();
   const info = document.createElement('div');
-  info.textContent = `Wykryte tematy: ${topics.length}` + (q ? `, pasujące: ${shown.length}` : '');
-  info.style.marginBottom = '6px';
+  info.style.cssText = 'margin-bottom:6px;display:flex;gap:10px;align-items:center;';
+  const infoText = document.createElement('span');
+  infoText.textContent = q ? `Pasujące: ${shown.length} z ${topics.length}` : `Tematów: ${topics.length}`;
+  const missing = shown.filter(t => !have.has(t));
+  const addAll = document.createElement('button');
+  addAll.type = 'button'; addAll.className = 'secondary'; addAll.id = 'addAllTopicsBtn';
+  addAll.style.cssText = 'padding:3px 10px;font-size:12px;';
+  addAll.textContent = `+ dodaj wszystkie (${missing.length})` + (q ? ' pasujące' : '');
+  addAll.disabled = missing.length === 0;
+  addAll.addEventListener('click', () => addAllShownTopics(shown));
+  info.append(infoText, addAll);
   const wrap = document.createElement('div');
   wrap.className = 'topic-wrap';
   const table = document.createElement('table');
