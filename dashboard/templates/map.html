@@ -74,6 +74,8 @@
   }
   .canvas { position: relative; width: 1800px; height: 1100px; transition: transform .25s ease; }
   .canvas-wrap.view3d { perspective: 1800px; }
+  .canvas-wrap.live { overflow: hidden; cursor: grab; }
+  .canvas-wrap.live.dragging { cursor: grabbing; }
   .canvas.rotating { transition: none; }
   .canvas.view3d { transform-style: preserve-3d; }
   .canvas.rotated svg.rooms-layer text { display: none; }
@@ -1062,7 +1064,15 @@ function applyView3d() {
   wrap.classList.toggle('view3d', is3d);
   const c = contentCenter();
   canvasEl.style.transformOrigin = `${c.x}px ${c.y}px`;
-  canvasEl.style.transform = (angle || tilt) ? `rotateX(${tilt}deg) rotateZ(${angle}deg)` : '';
+  const rot = (angle || tilt) ? `rotateX(${tilt}deg) rotateZ(${angle}deg)` : '';
+  if (MAP_MODE !== 'edit') {
+    // Zakładka Mapa: bez pasków przewijania - środek planu na środku okna (+ przesunięcie przeciąganiem).
+    const tx = (wrap.clientWidth / 2 + livePan.x) / canvasZoom - c.x;
+    const ty = (wrap.clientHeight / 2 + livePan.y) / canvasZoom - c.y;
+    canvasEl.style.transform = `translate(${tx}px, ${ty}px) ${rot}`;
+  } else {
+    canvasEl.style.transform = rot;
+  }
   const billboard = `rotateZ(${-angle}deg) rotateX(${-tilt}deg)`;
   canvasEl.querySelectorAll('.map-icon, .map-furniture').forEach(el => {
     el.style.transform = (angle || tilt) ? (is3d ? `translateZ(4px) ${billboard}` : `rotateZ(${-angle}deg)`) : '';
@@ -1111,24 +1121,28 @@ function applyView3d() {
   });
 }
 
-// Dopasowanie po obrocie: zmieść cały plan przy dowolnym kącie (przekątna) i wyśrodkuj.
-function fitRotatedView() {
+let livePan = { x: 0, y: 0 };
+// Zakładka Mapa: dopasuj skalę do planu po obrocie (i nachyleniu w 3D) i wyśrodkuj.
+function fitLive() {
   const wrap = document.getElementById('canvasWrap');
-  const pts = mapData.rooms.flatMap(r => r.points);
-  if (!pts.length || !wrap) return;
-  const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]);
-  const w = Math.max(...xs) - Math.min(...xs), h = Math.max(...ys) - Math.min(...ys);
-  const diag = Math.hypot(w, h) + 40;
-  setZoom(Math.min(wrap.clientWidth / diag, wrap.clientHeight / (view3d.on ? diag * 0.75 : diag), 1.5));
-  const c = contentCenter();
-  wrap.scrollLeft = c.x * canvasZoom - wrap.clientWidth / 2;
-  wrap.scrollTop = c.y * canvasZoom - wrap.clientHeight / 2;
+  const pts = mapData.rooms.flatMap(r => r.points).concat(mapData.icons.map(i => [i.x, i.y]));
+  livePan = { x: 0, y: 0 };
+  if (!pts.length || !wrap) { setZoom(1); return; }
+  const a = view3d.angle * Math.PI / 180, cos = Math.cos(a), sin = Math.sin(a);
+  const rx = pts.map(p => p[0] * cos - p[1] * sin), ry = pts.map(p => p[0] * sin + p[1] * cos);
+  const bw = Math.max(...rx) - Math.min(...rx) + 60;
+  let bh = Math.max(...ry) - Math.min(...ry) + 60;
+  if (view3d.on) bh = bh * Math.cos(view3d.tilt * Math.PI / 180) + WALL_HEIGHT * 2;
+  // W 3D perspektywa powiększa bliższą część planu - zostaw zapas.
+  const margin = view3d.on ? 0.82 : 1;
+  setZoom(Math.min(wrap.clientWidth / bw, wrap.clientHeight / bh, CANVAS_MAX_ZOOM) * margin);
 }
+
 function changeView(update) {
   update();
   saveView3d();
   applyView3d();
-  if (view3d.on || view3d.angle) fitRotatedView(); else fitZoomToContent();
+  fitLive();
 }
 
 function setupView3dControls() {
@@ -1138,16 +1152,19 @@ function setupView3dControls() {
   document.getElementById('rotLeftBtn').addEventListener('click', () => changeView(() => { view3d.angle -= 15; }));
   document.getElementById('rotRightBtn').addEventListener('click', () => changeView(() => { view3d.angle += 15; }));
   document.getElementById('rotResetBtn').addEventListener('click', () => changeView(() => { view3d = { on: false, angle: 0, tilt: 55 }; }));
-  if (view3d.on || view3d.angle) fitRotatedView();
+
   document.getElementById('tiltRange').addEventListener('input', (e) => { view3d.tilt = parseInt(e.target.value); saveView3d(); applyView3d(); });
   // Przeciąganie tła w trybie 3D: poziomo = obrót, pionowo = nachylenie.
   const wrap = document.getElementById('canvasWrap');
   const canvasEl = document.getElementById('canvas');
   let drag = null;
+  wrap.classList.add('live');
+  let justDragged = false;
+  wrap.addEventListener('click', (e) => { if (justDragged) { e.stopPropagation(); e.preventDefault(); justDragged = false; } }, true);
   wrap.addEventListener('pointerdown', (e) => {
-    if (!view3d.on || mode === 'edit' || e.button !== 0) return;
-    if (e.target.closest('.map-icon') || e.target.closest('polygon')) return;
-    drag = { id: e.pointerId, x: e.clientX, y: e.clientY, angle: view3d.angle, tilt: view3d.tilt, moved: false };
+    if (mode === 'edit' || e.button !== 0) return;
+    if (e.target.closest('.map-icon') || e.target.closest('button, input, select')) return;
+    drag = { id: e.pointerId, x: e.clientX, y: e.clientY, angle: view3d.angle, tilt: view3d.tilt, pan: { ...livePan }, moved: false };
   });
   wrap.addEventListener('pointermove', (e) => {
     if (!drag || drag.id !== e.pointerId) return;
@@ -1156,16 +1173,23 @@ function setupView3dControls() {
     if (!drag.moved && Math.hypot(dx, dy) < 4) return;
     drag.moved = true;
     canvasEl.classList.add('rotating');
-    view3d.angle = drag.angle + dx * 0.4;
-    view3d.tilt = Math.max(0, Math.min(70, drag.tilt - dy * 0.3));
-    applyView3d();
+    wrap.classList.add('dragging');
+    if (view3d.on) {
+      view3d.angle = drag.angle + dx * 0.4;
+      view3d.tilt = Math.max(0, Math.min(70, drag.tilt - dy * 0.3));
+      applyView3d();
+    } else {
+      livePan = { x: drag.pan.x + dx, y: drag.pan.y + dy };
+      applyView3d();
+    }
     e.preventDefault();
   });
   const end = (e) => {
     if (!drag || drag.id !== e.pointerId) return;
-    if (drag.moved) saveView3d();
+    if (drag.moved) { saveView3d(); justDragged = true; setTimeout(() => { justDragged = false; }, 50); }
     drag = null;
     canvasEl.classList.remove('rotating');
+    wrap.classList.remove('dragging');
   };
   wrap.addEventListener('pointerup', end);
   wrap.addEventListener('pointercancel', end);
@@ -1402,6 +1426,7 @@ const CANVAS_MAX_ZOOM = 1.5;
 function applyZoom() {
   document.getElementById('canvas').style.zoom = canvasZoom;
   document.getElementById('zoomLabel').textContent = Math.round(canvasZoom * 100) + '%';
+  if (MAP_MODE !== 'edit' && typeof mapData !== 'undefined' && mapData && mapData.rooms) applyView3d();
 }
 function setZoom(z) {
   canvasZoom = Math.min(CANVAS_MAX_ZOOM, Math.max(CANVAS_MIN_ZOOM, z));
@@ -1419,8 +1444,9 @@ function fitZoomToContent() {
 }
 document.getElementById('zoomInBtn').addEventListener('click', () => setZoom(canvasZoom + 0.1));
 document.getElementById('zoomOutBtn').addEventListener('click', () => setZoom(canvasZoom - 0.1));
-document.getElementById('zoomResetBtn').addEventListener('click', () => setZoom(1));
-document.getElementById('zoomFitBtn').addEventListener('click', fitZoomToContent);
+document.getElementById('zoomResetBtn').addEventListener('click', () => { if (MAP_MODE !== 'edit') livePan = { x: 0, y: 0 }; setZoom(1); });
+document.getElementById('zoomFitBtn').addEventListener('click', () => { if (MAP_MODE !== 'edit') fitLive(); else fitZoomToContent(); });
+window.addEventListener('resize', () => { if (MAP_MODE !== 'edit') fitLive(); });
 
 const canvasWrapEl = document.getElementById('canvasWrap');
 const pinchPointers = new Map();
@@ -1663,6 +1689,7 @@ async function loadHistoryChart() {
   if (MAP_MODE === 'edit') setMode('edit');
   setupView3dControls();
   setupImportExport();
+  if (MAP_MODE !== 'edit') fitLive();
   await refreshStatuses();
   await refreshReadings();
   setInterval(refreshStatuses, 2000);
