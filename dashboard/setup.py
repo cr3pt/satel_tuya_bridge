@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import copy
+import re
 import json
 import pathlib
 import uuid
@@ -1074,10 +1075,17 @@ def build_satel_connection_patch(form: dict, existing_satel_section: dict) -> di
     return section
 
 
+_MQTT_PREFIX_RE = re.compile(r"^[^#+\s]+$")
+
+
 def validate_ebus_connection(form: dict) -> list[str]:
     errors = []
     if not (form.get("mqtt_host") or "").strip():
         errors.append("Adres brokera MQTT jest wymagany")
+    for key, label in (("ebusd_prefix", "Prefiks tematów ebusd"), ("topic_prefix", "Prefiks publikacji z bridge")):
+        value = (form.get(key) or "").strip().strip("/")
+        if value and not _MQTT_PREFIX_RE.match(value):
+            errors.append(f"{label}: bez spacji i znaków # +")
     return errors
 
 
@@ -1085,6 +1093,7 @@ def ebus_connection_to_form(ebus_section: dict, boiler_output_section: dict) -> 
     return {
         "mqtt_host": ebus_section.get("mqtt_host", ""),
         "mqtt_port": ebus_section.get("mqtt_port", 1883),
+        "ebusd_prefix": ebus_section.get("ebusd_prefix") or "ebusd",
         "topic_prefix": boiler_output_section.get("mqtt", {}).get("topic_prefix", "home/boiler"),
     }
 
@@ -1095,6 +1104,12 @@ def build_ebus_connection_patch(form: dict, existing_config: dict) -> dict:
     config["ebus"]["mqtt_host"] = (form.get("mqtt_host") or "").strip()
     config["ebus"]["mqtt_port"] = int(form.get("mqtt_port") or config["ebus"].get("mqtt_port") or 1883)
     config["ebus"].setdefault("sensors_file", "sensors.yaml")
+    if "ebusd_prefix" in form:  # brak pola w formularzu = bez zmian
+        ebusd_prefix = (form.get("ebusd_prefix") or "").strip().strip("/")
+        if ebusd_prefix and ebusd_prefix != "ebusd":
+            config["ebus"]["ebusd_prefix"] = ebusd_prefix
+        else:
+            config["ebus"].pop("ebusd_prefix", None)
 
     config.setdefault("boiler_output", {})
     config["boiler_output"].setdefault("mqtt", {})

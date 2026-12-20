@@ -57,9 +57,10 @@
   .field-group > label { display: block; font-size: 13px; color: var(--muted); margin-bottom: 6px; }
   .discover-row { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; flex-wrap: wrap; }
   .discover-status { font-size: 12.5px; color: var(--muted); }
-  .conn-grid { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 12px; margin-bottom: 12px; }
+  .conn-grid { display: grid; grid-template-columns: 1fr 1fr 1fr 1fr; gap: 12px; margin-bottom: 12px; }
   .conn-grid .field label { display: block; font-size: 12.5px; color: var(--muted); margin-bottom: 4px; }
   @media (max-width: 640px) { .conn-grid { grid-template-columns: 1fr; } }
+  .sensor-row[hidden] { display: none; }
   .topic-filter { max-width: 320px; margin-bottom: 8px; }
   .topic-table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
   .topic-table td { padding: 4px 6px; border-bottom: 1px solid var(--border); vertical-align: middle; }
@@ -125,7 +126,7 @@
 <div class="section" id="connectionSection">
   <h2>🔌 Połączenie</h2>
   <div class="section-hint">
-    Adres/port brokera MQTT ebusd i temat publikacji stanu kotła -
+    Adres/port brokera MQTT, prefiks tematów, z których czytamy ebusd (zwykle <code>ebusd</code>), i osobny prefiks, pod którym bridge publikuje własne dane (czujniki z zaznaczonym „MQTT”, reguły) -
     przeniesione tutaj z dawnej wspólnej zakładki 🔌 Połączenia.
     <strong>Zmiany wymagają pełnego restartu procesu</strong> (przycisk w
     zakładce ⚙ Ustawienia -> Ogólne) - w odróżnieniu od czujników niżej,
@@ -134,7 +135,8 @@
   <div class="conn-grid">
     <div class="field"><label>Adres brokera</label><input type="text" id="conn_mqtt_host" placeholder="127.0.0.1"></div>
     <div class="field"><label>Port</label><input type="number" id="conn_mqtt_port" placeholder="1883"></div>
-    <div class="field"><label>Temat MQTT dla stanu eBUS</label><input type="text" id="conn_topic_prefix" placeholder="home/boiler"></div>
+    <div class="field"><label>Prefiks tematów ebusd (odczyt)</label><input type="text" id="conn_ebusd_prefix" placeholder="ebusd"></div>
+    <div class="field"><label>Prefiks publikacji bridge</label><input type="text" id="conn_topic_prefix" placeholder="home/boiler"></div>
   </div>
   <div class="actions-bar">
     <button id="saveConnectionBtn" type="button">Zapisz połączenie</button>
@@ -195,6 +197,19 @@
 <div class="section" id="sensorsSection">
   <div class="field-group">
     <label>Czujniki</label>
+    <div class="discover-row" id="sensorFilterBar">
+      <input type="text" id="sensorFilter" class="topic-filter" style="margin-bottom:0;" placeholder="filtruj czujniki: nazwa, etykieta, temat (np. temp)">
+      <span class="discover-status" id="sensorFilterInfo"></span>
+    </div>
+    <div class="discover-row" id="sensorBulkBar">
+      <span class="discover-status">Dla pokazanych:</span>
+      <button type="button" class="secondary" data-bulk="history" data-on="1">Historia ✓</button>
+      <button type="button" class="secondary" data-bulk="history" data-on="0">Historia ✕</button>
+      <button type="button" class="secondary" data-bulk="mqtt" data-on="1">MQTT ✓</button>
+      <button type="button" class="secondary" data-bulk="mqtt" data-on="0">MQTT ✕</button>
+      <button type="button" class="secondary" data-bulk="tuya" data-on="0">Tuya ✕</button>
+      <button type="button" class="secondary" id="bulkRemoveBtn" style="color: var(--danger);">Usuń pokazane</button>
+    </div>
     <div id="sensorsRows"></div>
     <button type="button" class="add-row-btn" id="addSensorBtn">+ Dodaj czujnik</button>
   </div>
@@ -281,6 +296,7 @@ async function loadConnection() {
   document.getElementById('conn_mqtt_host').value = data.mqtt_host || '';
   document.getElementById('conn_mqtt_port').value = data.mqtt_port || '';
   document.getElementById('conn_topic_prefix').value = data.topic_prefix || '';
+  document.getElementById('conn_ebusd_prefix').value = data.ebusd_prefix || 'ebusd';
 }
 loadConnection();
 
@@ -289,6 +305,7 @@ document.getElementById('saveConnectionBtn').addEventListener('click', async () 
     mqtt_host: document.getElementById('conn_mqtt_host').value.trim(),
     mqtt_port: document.getElementById('conn_mqtt_port').value,
     topic_prefix: document.getElementById('conn_topic_prefix').value.trim(),
+    ebusd_prefix: document.getElementById('conn_ebusd_prefix').value.trim(),
   };
   try {
     const resp = await authorizedFetch('/api/plugins/ebus/connection', {
@@ -678,6 +695,49 @@ document.getElementById('chartRange').addEventListener('change', drawEbusChart);
 document.getElementById('chartRefreshBtn').addEventListener('click', loadChartSensors);
 document.getElementById('saveSensorsBtn').addEventListener('click', () => setTimeout(loadChartSensors, 1500));
 loadChartSensors();
+
+// --- filtr czujników i zmiany zbiorcze ---------------------------------------
+function sensorRowText(row) {
+  return ['.s-name', '.s-label', '.s-topic', '.s-field'].map(c => row.querySelector(c).value).join(' ').toLowerCase();
+}
+
+function visibleSensorRows() {
+  return Array.from(document.querySelectorAll('#sensorsRows .sensor-row')).filter(r => !r.hidden);
+}
+
+function applySensorFilter() {
+  const q = document.getElementById('sensorFilter').value.trim().toLowerCase();
+  const terms = q.split(/\s+/).filter(Boolean);
+  const rows = Array.from(document.querySelectorAll('#sensorsRows .sensor-row'));
+  for (const row of rows) {
+    const empty = !row.querySelector('.s-name').value.trim() && !row.querySelector('.s-topic').value.trim();
+    const text = sensorRowText(row);
+    row.hidden = !empty && terms.length > 0 && !terms.every(t => text.includes(t));
+  }
+  const shown = rows.filter(r => !r.hidden).length;
+  document.getElementById('sensorFilterInfo').textContent = rows.length
+    ? (terms.length ? `pokazane ${shown} z ${rows.length}` : `czujników: ${rows.length}`) : '';
+}
+
+document.getElementById('sensorFilter').addEventListener('input', applySensorFilter);
+
+document.querySelectorAll('#sensorBulkBar [data-bulk]').forEach(btn => btn.addEventListener('click', () => {
+  const cls = { history: '.s-history', mqtt: '.s-mqtt', tuya: '.s-tuya' }[btn.dataset.bulk];
+  const on = btn.dataset.on === '1';
+  const rows = visibleSensorRows();
+  rows.forEach(r => { r.querySelector(cls).checked = on; });
+  showMsg('sensorsMsg', true, `Zmieniono ${rows.length} czujników - kliknij "Zapisz czujniki", żeby zapisać.`);
+}));
+
+document.getElementById('bulkRemoveBtn').addEventListener('click', () => {
+  const rows = visibleSensorRows();
+  rows.forEach(r => r.remove());
+  applySensorFilter();
+  renderDiscoveredTopics();
+  showMsg('sensorsMsg', true, `Usunięto z listy ${rows.length} czujników - zmiana zacznie działać po "Zapisz czujniki".`);
+});
+
+new MutationObserver(applySensorFilter).observe(document.getElementById('sensorsRows'), { childList: true });
 </script>
 </body>
 </html>

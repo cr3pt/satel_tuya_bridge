@@ -158,7 +158,7 @@ def register(app: Quart, *, require_auth, get_auth_guard, get_config_raw, get_co
             return jsonify({"error": "Brak adresu brokera MQTT"}), 400
         try:
             topics = await asyncio.get_event_loop().run_in_executor(
-                None, discover_ebus_topics, mqtt_host, int(mqtt_port),
+                None, discover_ebus_topics, mqtt_host, int(mqtt_port), _ebusd_prefix(ebus_cfg),
             )
         except ConnectionError as exc:
             return jsonify({"error": str(exc)}), 502
@@ -180,7 +180,8 @@ def register(app: Quart, *, require_auth, get_auth_guard, get_config_raw, get_co
             duration_seconds = 300.0
 
         try:
-            _background_discovery.start(mqtt_host, int(mqtt_port), duration_seconds=duration_seconds)
+            _background_discovery.start(mqtt_host, int(mqtt_port), _ebusd_prefix(ebus_cfg),
+                                       duration_seconds=duration_seconds)
         except RuntimeError as exc:
             return jsonify({"error": str(exc)}), 409
         except ConnectionError as exc:
