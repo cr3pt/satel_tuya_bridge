@@ -274,3 +274,30 @@ def test_wrong_docker_container_name_fails_fast_with_hint(fake_ebusd, tmp_path):
     assert "nie ma kontenera 'ebusd'" in proc.stderr
     assert "satel_tuya_bridge-ebusd-1 (john30/ebusd)" in proc.stderr
     assert not (tmp_path / "out").exists() or not list((tmp_path / "out").glob("*.tar.gz"))
+
+
+@pytest.mark.skipif(os.access("/var/log/ebusd.log", os.R_OK), reason="lokalny /var/log/ebusd.log ma pierwszeństwo")
+def test_docker_container_autodetected_by_image(fake_ebusd, tmp_path):
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    stub = bindir / "docker"
+    stub.write_text(
+        '#!/bin/sh\n'
+        'case "$1" in\n'
+        '  ps) echo "ebus john30/ebusd"; echo "mosquitto eclipse-mosquitto:2" ;;\n'
+        '  inspect) [ "$4" = "ebus" ] ;;\n'
+        '  logs) echo "2026-12-18 17:10:06 [bus notice] <aa >1008b5"; exec sleep 30 ;;\n'
+        'esac\n'
+    )
+    stub.chmod(0o755)
+    env = dict(os.environ, EBUSD_COLLECT_STATE_DIR=str(tmp_path), PATH=f"{bindir}:{os.environ['PATH']}")
+    out = tmp_path / "out"
+    proc = subprocess.run(["bash", str(SCRIPT), "-p", str(fake_ebusd), "-d", "1s", "-s", "0", "-o", str(out)],
+                          stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60, env=env)
+    assert proc.returncode == 0, proc.stderr
+    assert "Wykryto kontener ebusd: ebus" in proc.stderr
+    assert "brak telegramów" not in proc.stderr
+    archive = next(out.glob("*.tar.gz"))
+    with tarfile.open(archive) as tar:
+        log = tar.extractfile(f"{archive.name.removesuffix('.tar.gz')}/ebusd.log").read().decode()
+    assert "<aa" in log

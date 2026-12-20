@@ -30,8 +30,8 @@ Na maszynie, na której działa `ebusd` (albo skąd jest dostępny jego port 888
 # 24 h, log z /var/log/ebusd.log (domyślnie)
 sudo tools/ebusd_collect.sh -d 24h -o ~/ebusd_dane
 
-# ebusd w Dockerze (kontener "ebusd") + nagrywanie MQTT z lokalnego brokera
-tools/ebusd_collect.sh -d 2d -c ebusd -m 127.0.0.1
+# ebusd w Dockerze (kontener wykryje się sam) + nagrywanie MQTT z lokalnego brokera
+tools/ebusd_collect.sh -d 2d -m 127.0.0.1
 
 # ebusd jako usługa systemd
 sudo tools/ebusd_collect.sh -d 24h -j ebusd
@@ -69,7 +69,7 @@ Dodaj `-b`: skrypt sprawdzi połączenie z ebusd, pokaże pierwsze komunikaty
 i wróci do konsoli, a zbieranie leci dalej po wylogowaniu.
 
 ```bash
-sudo tools/ebusd_collect.sh -b -d 24h -c ebusd -o ~/ebusd_dane
+sudo tools/ebusd_collect.sh -b -d 24h -m 127.0.0.1 -o ~/ebusd_dane
 
 sudo tools/ebusd_collect.sh status            # postęp i ostatnie wpisy collect.log
 sudo tools/ebusd_collect.sh mark "CWU 50->55" # znacznik zdarzenia
@@ -91,7 +91,7 @@ Bez `-b`: `Ctrl+C` kończy wcześniej, a archiwum i tak powstaje.
 | `-d`, `--duration` | czas: `90s`, `30m`, `6h`, `2d` | `24h` |
 | `-o`, `--out` | katalog wyników | bieżący |
 | `-l`, `--logfile` | plik logu ebusd | `/var/log/ebusd.log` |
-| `-c`, `--docker` | log z kontenera Docker | – |
+| `-c`, `--docker` | log z kontenera Docker (nazwa kontenera, nie obrazu) | wykrywany sam, gdy działa jeden kontener z obrazu ebusd |
 | `-j`, `--journal` | log z journald (jednostka) | – |
 | `-r`, `--raw` | `messages`, `bytes` albo `off` | `messages` |
 | `-s`, `--snapshot` | co ile zrzuty `find`/`grab` (`0` = wyłącz) | `15m` |
