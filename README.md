@@ -707,9 +707,11 @@ zwrotnym (lista `SAFE_CONTROLS` w `bridge/ebus_control.py`). Na razie jest to:
 
 | id | parametr | zakres | zapis | potwierdzenie |
 |---|---|---|---|---|
-| `room_setpoint` | zadana temperatura pokojowa RM-2 / BM-2 (param 0x0117) | 15-26 °C co 0,5 | `ebusd/rm2/TempRoomSet/set` (85, 5023) | `ebusd/bm/Temp_ECO_ABS` (85, 5022) |
+| `room_setpoint` | zadana temperatura pokojowa podłogówki, RM-2 / BM-2 (param 0x0117) | 15-26 °C co 0,5 | `ebusd/rm2/TempRoomSet/set` (85, 5023) | `ebusd/bm/Temp_ECO_ABS` (85, 5022) |
+| `radiator_setpoint` | zadana temperatura pokojowa grzejników, BM-2 obwód bezpośredni (param 0x277d) | 15-26 °C co 0,5 | `ebusd/bm/RadiatorRoomSet/set` (35, 5023) | `ebusd/bm/RadiatorRoomSet` (35, 5022) |
+| `dhw_setpoint` | zadana temperatura CWU, BM-2 (param 0x0013) | 40-60 °C co 1 | `ebusd/bm/DhwSet/set` (35, 5023) | `ebusd/bm/DhwSet` (35, 5022) |
 
-Wymaga definicji `w,rm2,TempRoomSet` w `75.csv` ebusd. ebusd przy tym zapisie
+Wymaga definicji `w,rm2,TempRoomSet` w `75.csv` oraz `RadiatorRoomSet` i `DhwSet` w `config_bm2.csv` ebusd. ebusd przy tym zapisie
 zgłasza `read timeout` (BM-2 tylko potwierdza telegram) - to normalne, o
 powodzeniu decyduje odczyt zwrotny, ponawiany do 4 razy. Między zapisami tego
 samego parametru musi minąć 10 s. Panel RM-2 przejmuje nową wartość z BM-2 po
