@@ -86,6 +86,13 @@
     font-size: 13px; color: var(--text); text-shadow: 0 1px 3px #000; transform-origin: 50% 100%; }
   .canvas .label3d .t { color: #f2b93d; font-weight: 600; font-size: 12.5px; }
   .canvas.view3d .map-icon, .canvas.view3d .map-furniture { transform-origin: 50% 100%; }
+  .canvas.view3d .map-furniture.flat3d { transform-origin: 50% 50%; }
+  .canvas-wrap.live .map-furniture { pointer-events: none; }
+  .canvas .opening3d { position: absolute; transform-origin: 0 0; box-sizing: border-box; pointer-events: none; }
+  .canvas .opening3d.window { background: rgba(120,190,255,.45); border: 1px solid rgba(190,225,255,.9); }
+  .canvas .opening3d.door { background: rgba(150,105,60,.75); border: 1px solid rgba(210,170,120,.9); }
+  .canvas .opening3d.gate { background: rgba(170,175,185,.7); border: 1px solid rgba(220,225,235,.9);
+    background-image: repeating-linear-gradient(0deg, transparent 0 5px, rgba(255,255,255,.25) 5px 6px); }
   .rot-controls { display: inline-flex; align-items: center; gap: 6px; margin-left: 10px; flex-wrap: wrap; }
   .rot-controls input[type=range] { width: 110px; }
   .rot-controls .rot-label { font-size: 12px; color: var(--muted); min-width: 44px; }
@@ -253,6 +260,7 @@
     <div style="font-size:12px;color:var(--muted);margin:6px 0 2px;">Dodaj mebel/element</div>
     <button type="button" class="secondary tool-btn" data-furniture="door">🚪 Drzwi</button>
     <button type="button" class="secondary tool-btn" data-furniture="window">🪟 Okno</button>
+    <button type="button" class="secondary tool-btn" data-furniture="gate">🅿️ Brama</button>
     <button type="button" class="secondary tool-btn" data-furniture="table">🍽️ Stół</button>
     <button type="button" class="secondary tool-btn" data-furniture="cabinet">🗄️ Szafa</button>
     <button type="button" class="secondary tool-btn" data-furniture="desk">🖥️ Biurko</button>
@@ -406,8 +414,11 @@ function iconSvg(key, width, height) {
   return `<svg viewBox="0 0 24 24" width="${width}" height="${height}" preserveAspectRatio="none" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${ICON_DEFS[key] || ICON_DEFS.bolt}</svg>`;
 }
 
+// Elementy w ścianie: płasko w planie, w 3D jako otwór w ścianie.
+const OPENING_TYPES = new Set(['door', 'window', 'gate']);
 const FURNITURE_DEFS = {
   door: { label: 'Drzwi', svg: '<path d="M20 85V15"/><path d="M20 15a70 70 0 0 1 65 70"/>' },
+  gate: { label: 'Brama', svg: '<rect x="2" y="30" width="96" height="40"/><line x1="2" y1="50" x2="98" y2="50" stroke-dasharray="8 6"/>' },
   window: { label: 'Okno', svg: '<rect x="8" y="42" width="84" height="16"/><line x1="8" y1="50" x2="92" y2="50"/>' },
   table: { label: 'Stół', svg: '<rect x="12" y="25" width="76" height="50" rx="6"/>' },
   cabinet: { label: 'Szafa', svg: '<rect x="15" y="15" width="70" height="70" rx="4"/><line x1="15" y1="15" x2="85" y2="85"/>' },
@@ -1075,7 +1086,9 @@ function applyView3d() {
   }
   const billboard = `rotateZ(${-angle}deg) rotateX(${-tilt}deg)`;
   canvasEl.querySelectorAll('.map-icon, .map-furniture').forEach(el => {
-    el.style.transform = (angle || tilt) ? (is3d ? `translateZ(4px) ${billboard}` : `rotateZ(${-angle}deg)`) : '';
+    // Drzwi i okna leżą w ścianie - nie obracamy ich do widza, zostają w planie (w 3D dochodzi otwór w ścianie).
+    const flat = el.classList.contains('flat3d');
+    el.style.transform = (angle || tilt) && !flat ? (is3d ? `translateZ(4px) ${billboard}` : `rotateZ(${-angle}deg)`) : '';
   });
   const lbl = document.getElementById('rotLabel');
   if (lbl) lbl.textContent = `${Math.round(((angle % 360) + 360) % 360)}°`;
@@ -1104,6 +1117,30 @@ function applyView3d() {
       w.style.transform = `rotateZ(${Math.atan2(b[1] - a[1], b[0] - a[0])}rad) rotateX(90deg)`;
       walls.appendChild(w);
     });
+  });
+  // Otwory: okno = przeszklenie od ~35% do 85% wysokości ściany, drzwi = od podłogi do 85%.
+  (mapData.furniture || []).forEach(item => {
+    if (!OPENING_TYPES.has(item.type)) return;
+    // "wall" = [x1, y1, x2, y2] odcinka ściany z otworem (plik z projektu); bez niego - środek i szerokość elementu.
+    let ax, ay, len, r;
+    if (Array.isArray(item.wall) && item.wall.length === 4 && item.wall.every(Number.isFinite)) {
+      const [x1, y1, x2, y2] = item.wall;
+      ax = x1; ay = y1; len = Math.hypot(x2 - x1, y2 - y1); r = Math.atan2(y2 - y1, x2 - x1);
+    } else {
+      len = getObjectSize(item, 'furniture').width;
+      r = (Number(item.rotation) || 0) * Math.PI / 180;
+      ax = item.x - Math.cos(r) * len / 2; ay = item.y - Math.sin(r) * len / 2;
+    }
+    if (!(len > 0)) return;
+    const bottom = item.type === 'window' ? 0.35 : 0, top = 0.85;
+    const o = document.createElement('div');
+    o.className = 'opening3d ' + item.type;
+    o.title = item.title || '';
+    o.style.left = ax + 'px'; o.style.top = ay + 'px';
+    o.style.width = len + 'px'; o.style.height = (WALL_HEIGHT * (top - bottom)) + 'px';
+    // Jak ściany: po rotateX(90deg) oś Y elementu idzie w górę od podłogi, więc translateY = wysokość parapetu.
+    o.style.transform = `rotateZ(${r}rad) rotateX(90deg) translateY(${WALL_HEIGHT * bottom}px) translateZ(0.5px)`;
+    walls.appendChild(o);
   });
   canvasEl.appendChild(walls);
   }
@@ -1280,7 +1317,7 @@ function buildIconEl(icon) {
 function buildFurnitureEl(item) {
   const el = document.createElement('div');
   const selected = item.id === selectedFurnitureId;
-  el.className = 'map-furniture' + (selected ? ' selected' : '');
+  el.className = 'map-furniture' + (selected ? ' selected' : '') + (OPENING_TYPES.has(item.type) ? ' flat3d' : '');
   const { width, height } = getObjectSize(item, 'furniture');
   el.style.left = item.x + 'px';
   el.style.top = item.y + 'px';

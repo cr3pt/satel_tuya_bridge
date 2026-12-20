@@ -895,7 +895,10 @@ panelu" niżej). Górny pasek ma pięć zakładek:
   przeciąganie tła obraca i pochyla widok) - bez dodatkowych bibliotek
   (CSS 3D), ustawienie pamięta przeglądarka. Plan rysuje się w
   Ustawienia -> Mapa albo wczytuje z pliku JSON (**📥 Importuj plan**;
-  **📤 Eksportuj** = kopia zapasowa mapy).
+  **📤 Eksportuj** = kopia zapasowa mapy). Drzwi, okna i brama
+  (🅿️) leżą w ścianie: w 3D rysują się jako otwory (okno = przeszklenie
+  od parapetu, drzwi/brama od podłogi). W pliku JSON element może mieć
+  `"wall": [x1, y1, x2, y2]` - dokładny odcinek ściany z otworem.
 - **🔒 Alarm** (`/alarm`) - uzbrajanie/rozbrajanie stref, czujki i wyjścia
   Satel, wirtualne wejścia, naruszenia, wykres aktywności alarmowej,
   dziennik zdarzeń i historia alarmów.
