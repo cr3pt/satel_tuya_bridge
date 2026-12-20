@@ -26,7 +26,7 @@
 | f1 | f6 | Kromschröder SW 0204 HW 8080 | regulator (drugi panel / sterownik pompy ciepła) |
 | – | 50, 51 | Kromschröder SW 0420 | moduły mieszacza (`mm` = 51) |
 | – | 91 | Wolf ID 7 SW 0130 | moduł (drugi MM) |
-| – | 85 | nie odpowiada na skan | **adres docelowy zapisów `bm` (TempDay, TempDhwSet...) – nie odpowiada, do sprawdzenia** |
+| – | 85 | nie odpowiada na skan identyfikacji | odpowiada na odczyty `50 22` (np. `bm TempRoom` = 23,0 °C, `TempOutdoorAvg`) – część panelu BM-2; adres docelowy zapisów `bm` |
 | 31 | 36 | – | ebusd |
 
 ## Zdekodowane komunikaty standardowe eBUS (nowe)
@@ -116,12 +116,13 @@ Definicje z możliwością zapisu (`active write`):
   sockeltemperatur/vorlauftemperatur/startpunkt/normaussentemperatur_heizkurve,
   antilegionellenfunktion – odczyt i zapis do **35** (spójne),
 - `bm`: DhwMode, HtgMode (35) oraz **TempDay, TempDayClg, TempDhwSet,
-  SetValCorrection do 85**, a adres 85 nie odpowiada na skan,
+  SetValCorrection do 85**. Adres 85 nie odpowiada na skan, ale odpowiada na
+  odczyty tych samych parametrów (archiwum 2), więc zapis tam jest prawdopodobnie poprawny,
 - `feuerung hg01…hg22`: odczyt z **08**, ale zapis do **03** (adres mastera).
 
 Zanim cokolwiek trafi do bridge'a:
 
-1. Zapis do 85 i do 03 trzeba sprawdzić. Przy złym adresie zapis albo nic
+1. Zapis do 03 (`feuerung`) trzeba sprawdzić, a zapis do 85 potwierdzić jednym testowym zapisem z odczytem. Przy złym adresie zapis albo nic
    nie zrobi, albo trafi do innego urządzenia. Potrzebne są pliki CSV z
    konfiguracji ebusd na serwerze.
 2. Bezpieczna lista na start (z limitami): `bm2 programmwahl` (0–3),
@@ -138,3 +139,50 @@ Zanim cokolwiek trafi do bridge'a:
 2. Pliki konfiguracji ebusd z serwera (katalog z `feuerung`, `fha`, `cha`,
    `MM1`, `bm2`), żeby poprawić adresy zapisu i dodać nowe definicje.
 3. Potem: definicje CSV dla komunikatów wyżej i encje w bridge'u.
+
+## Archiwum 2: `ebusd_collect_20261218_170959` (24 h, MQTT)
+
+24 h od 18.12 17:10, 96 zrzutów co 15 min, pełne nagranie MQTT (279 tys.
+linii, 198 tematów). `ebusd.log` znowu pusty (zła nazwa kontenera; od teraz
+skrypt sprawdza nazwę na starcie i podpowiada właściwą). Jedna minuta bez
+sygnału z magistrali (17:16–17:17), potem stabilnie.
+
+### `fha FHA_status_a` = standardowe 05 03 blok 1 z kotła (potwierdzone)
+
+Dotąd surowy HEX (`01 00 78 00 51 1f 24 05`). Porównanie 8552 ramek z
+czujnikami z MQTT z tej samej chwili daje pełny układ:
+
+| Bajt | Znaczenie | Typ | Potwierdzenie |
+|---|---|---|---|
+| 1 | blok | `01` | – |
+| 2 | kod błędu | UCH | przez 24 h zawsze 0 |
+| 3 | bity stanu | bity | `40` pompa, `70` zawory + pompa (zapłon), `78` **płomień** + zawory + pompa, `7c` + bit 2; `78` w 99% przy `ionisation > 0` |
+| 4 | stopień modulacji % | UCH | zwykle 0, czasem 4–100 |
+| 5 | temp. kotła | D1C (/2) | = `feuerung temp_burner` ±1 °C |
+| 6 | temp. powrotu | UCH °C | = `fha PM008 TempReturn` ±1 °C |
+| 7 | temp. CWU | UCH °C | = `feuerung warmwasser_ist` |
+| 8 | temp. zewnętrzna | SCH °C | = `TempOutdoor` z `BK100...` |
+
+Jedna ramka co ~10 s daje bez odpytywania: płomień, pompę, modulację i
+cztery temperatury. To najlepsze źródło stanu kotła dla bridge'a.
+Propozycja definicji (do sprawdzenia na serwerze, w miejsce `FHA_status_a`):
+
+```
+u,fha,BurnerBlock1,05 03 blok 1 z kotła,03,fe,0503,01,error,,UCH,,,Kod błędu,ldw,,BI0,,,,gdw,,BI1,,,,ws,,BI2,,,,flame,,BI3,,,Płomień,valve1,,BI4,,,,valve2,,BI5,,,,pump,,BI6,,,Pompa,alarm,,BI7,,,,modulation,,UCH,,%,,TempBoiler,,D1C,,°C,,TempReturn,,UCH,,°C,,TempDhw,,UCH,,°C,,TempOutdoor,,SCH,,°C,
+```
+
+Ten sam układ mają `mm ODU_bc_status` (f1, ramka `08 01 01 00 ff 6f ff 29 01`)
+i `10f10503` z archiwum 1 (dane menedżera 10 dla regulatora f1).
+
+### Inne obserwacje z 24 h
+
+- `bm BM_status` (`50 01 14 00 19 40 04 20 ff ff`) to nie stan, tylko
+  identyfikacja 07 04 (Kromschröder, SW 0420), stała przez całą dobę.
+- `BM2_target` / `BK100...`: zadana CWU 45 °C do ~20:00, potem 10 °C
+  (program czasowy CWU), `T1` = 68 °C stałe.
+- `feuerung vorlauf_soll` przełącza się 75 ↔ 60 °C na kilkanaście minut
+  (04:13, 16:54). Zbiega się z ładowaniem CWU (`warmwasser_ist` 37 → 46 °C).
+- Palnik: `performance_burner` 0 / 28 / 92 %, `ionisation` 0 lub 16–19.
+- Mieszacz (`mm FS101...`): pompa stale włączona, podłogówka 26–33 °C.
+- Panel nie był ruszany: `programmwahl` = Auto przez całą dobę, nastawy
+  `bm2` bez zmian. Dlatego nie da się jeszcze powiązać zapisów z panelem.
