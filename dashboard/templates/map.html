@@ -102,6 +102,19 @@
   svg.rooms-layer text { fill: var(--text); font-size: 13px; pointer-events: none; user-select: none; }
   svg.rooms-layer text.room-summary { fill: var(--muted); font-size: 11px; }
   svg.rooms-layer text.room-temp { fill: #f2b93d; font-size: 12.5px; font-weight: 600; }
+  svg.rooms-layer text.room-heat { font-size: 12px; font-weight: 600; }
+  svg.rooms-layer text.room-heat.heating { fill: #ff8a3d; }
+  svg.rooms-layer text.room-heat.ok { fill: #3dd68c; }
+  svg.rooms-layer text.room-heat.stale, svg.rooms-layer text.room-heat.nodata { fill: var(--muted); }
+  svg.rooms-layer polygon.heating { stroke: #ff8a3d; stroke-dasharray: 10 5; animation: heatPulse 2.4s ease-in-out infinite; }
+  @keyframes heatPulse { 50% { stroke-opacity: .45; } }
+  .canvas .label3d .h { font-size: 12px; font-weight: 600; }
+  .canvas .label3d .h.heating { color: #ff8a3d; } .canvas .label3d .h.ok { color: #3dd68c; }
+  .canvas .label3d .h.stale, .canvas .label3d .h.nodata { color: var(--muted); }
+  .heat-state { display: inline-block; padding: 2px 8px; border-radius: 10px; font-size: 12px; font-weight: 600; margin-bottom: 6px; }
+  .heat-state.heating { background: rgba(255,138,61,.18); color: #ff8a3d; }
+  .heat-state.ok { background: rgba(61,214,140,.15); color: #3dd68c; }
+  .heat-state.stale, .heat-state.nodata { background: rgba(140,150,165,.15); color: var(--muted); }
   .map-icon .icon-value { position: absolute; left: 50%; top: -18px; transform: translateX(-50%); white-space: nowrap;
     font-size: 11px; background: rgba(20,22,26,.85); border: 1px solid var(--border); border-radius: 4px; padding: 0 4px; color: var(--text); pointer-events: none; }
   .card { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 16px; margin-top: 18px; }
@@ -955,8 +968,10 @@ function renderCanvas() {
     poly.setAttribute('fill-opacity', room.id === selectedRoomId ? '0.45' : '0.22');
     poly.setAttribute('stroke', room.color || '#4d8dfd');
     poly.setAttribute('stroke-width', room.id === selectedRoomId ? '3' : '2');
+    const heatNow = mode !== 'edit' ? roomHeatState(room) : null;
+    if (heatNow && heatNow.cls === 'heating') poly.classList.add('heating');
     if (!activeTool) {
-      poly.setAttribute('class', 'selectable');
+      poly.classList.add('selectable');
       poly.addEventListener('click', (e) => { e.stopPropagation(); selectRoom(room.id); });
     }
     svg.appendChild(poly);
@@ -1005,6 +1020,17 @@ function renderCanvas() {
         t.setAttribute('class', 'room-temp');
         t.textContent = tempText;
         svg.appendChild(t);
+        lineY += 15;
+      }
+      const heat = mode !== 'edit' ? roomHeatState(room) : null;
+      if (heat) {
+        const h = document.createElementNS(ns, 'text');
+        h.setAttribute('x', c.x);
+        h.setAttribute('y', lineY);
+        h.setAttribute('text-anchor', 'middle');
+        h.setAttribute('class', 'room-heat ' + heat.cls);
+        h.textContent = heat.text;
+        svg.appendChild(h);
         lineY += 15;
       }
       const summary = roomLinkedSummary(room);
@@ -1086,8 +1112,8 @@ function applyView3d() {
   }
   const billboard = `rotateZ(${-angle}deg) rotateX(${-tilt}deg)`;
   canvasEl.querySelectorAll('.map-icon, .map-furniture').forEach(el => {
-    // Drzwi i okna leżą w ścianie - nie obracamy ich do widza, zostają w planie (w 3D dochodzi otwór w ścianie).
-    const flat = el.classList.contains('flat3d');
+    // Wyposażenie (drzwi, okna, meble) jest częścią planu - obraca się razem z nim, nie "do widza".
+    const flat = el.classList.contains('map-furniture');
     el.style.transform = (angle || tilt) && !flat ? (is3d ? `translateZ(4px) ${billboard}` : `rotateZ(${-angle}deg)`) : '';
   });
   const lbl = document.getElementById('rotLabel');
@@ -1150,7 +1176,9 @@ function applyView3d() {
     const el = document.createElement('div');
     el.className = 'label3d';
     const t = roomTempText(room);
-    el.innerHTML = `${escapeHtml(room.label)}${t ? `<div class="t">${escapeHtml(t)}</div>` : ''}`;
+    const heat = roomHeatState(room);
+    el.innerHTML = `${escapeHtml(room.label)}${t ? `<div class="t">${escapeHtml(t)}</div>` : ''}` +
+      (heat ? `<div class="h ${heat.cls}">${escapeHtml(heat.text)}</div>` : '');
     canvasEl.appendChild(el);
     el.style.left = (p.x - el.offsetWidth / 2) + 'px';
     el.style.top = (p.y - el.offsetHeight) + 'px';
@@ -1162,17 +1190,26 @@ let livePan = { x: 0, y: 0 };
 // Zakładka Mapa: dopasuj skalę do planu po obrocie (i nachyleniu w 3D) i wyśrodkuj.
 function fitLive() {
   const wrap = document.getElementById('canvasWrap');
-  const pts = mapData.rooms.flatMap(r => r.points).concat(mapData.icons.map(i => [i.x, i.y]));
+  const pts = mapData.rooms.flatMap(r => r.points).concat(mapData.icons.map(i => [i.x, i.y]))
+    .concat((mapData.furniture || []).map(f => [f.x, f.y]));
   livePan = { x: 0, y: 0 };
   if (!pts.length || !wrap) { setZoom(1); return; }
   const a = view3d.angle * Math.PI / 180, cos = Math.cos(a), sin = Math.sin(a);
-  const rx = pts.map(p => p[0] * cos - p[1] * sin), ry = pts.map(p => p[0] * sin + p[1] * cos);
-  const bw = Math.max(...rx) - Math.min(...rx) + 60;
-  let bh = Math.max(...ry) - Math.min(...ry) + 60;
-  if (view3d.on) bh = bh * Math.cos(view3d.tilt * Math.PI / 180) + WALL_HEIGHT * 2;
+  const rot = p => [p[0] * cos - p[1] * sin, p[0] * sin + p[1] * cos];
+  const r = pts.map(rot), rx = r.map(p => p[0]), ry = r.map(p => p[1]);
+  const minX = Math.min(...rx), maxX = Math.max(...rx), minY = Math.min(...ry), maxY = Math.max(...ry);
+  const bw = maxX - minX + 60;
+  let bh = maxY - minY + 60;
+  const tiltCos = view3d.on ? Math.cos(view3d.tilt * Math.PI / 180) : 1;
+  if (view3d.on) bh = bh * tiltCos + WALL_HEIGHT * 2;
   // W 3D perspektywa powiększa bliższą część planu - zostaw zapas.
   const margin = view3d.on ? 0.82 : 1;
   setZoom(Math.min(wrap.clientWidth / bw, wrap.clientHeight / bh, CANVAS_MAX_ZOOM) * margin);
+  // Obrót jest wokół środka pomieszczeń, a po obrocie środek obrysu planu jest gdzie indziej -
+  // przesuń widok tak, żeby na środku okna był środek obróconego planu (inaczej plan "ucieka" i jest ucięty).
+  const c = rot([contentCenter().x, contentCenter().y]);
+  livePan = { x: (c[0] - (minX + maxX) / 2) * canvasZoom, y: (c[1] - (minY + maxY) / 2) * tiltCos * canvasZoom };
+  applyView3d();
 }
 
 function changeView(update) {
@@ -1595,9 +1632,30 @@ function roomTempText(room) {
   return '🌡 ' + (t !== null ? t + '°C' : '—') + (sp !== null ? ' → ' + sp + '°C' : '');
 }
 
+// Stan ogrzewania pomieszczenia z temperatury i zadanej obwodu: poniżej zadanej (z histerezą) = zapotrzebowanie na ciepło.
+const HEAT_HYSTERESIS = 0.3;          // °C
+const HEAT_STALE_SECONDS = 30 * 60;   // starsze odczyty nie wyznaczają stanu
+function roomHeatState(room) {
+  const c = circuitFor(room);
+  if (!c) return null;
+  const t = c.temp_sensor ? latestReadings[c.temp_sensor] : null;
+  const sp = c.setpoint_sensor ? latestReadings[c.setpoint_sensor] : null;
+  if (!t || !sp || !Number.isFinite(Number(t.v)) || !Number.isFinite(Number(sp.v))) {
+    return { cls: 'nodata', text: '🔥 stan: brak temperatury lub zadanej', short: 'brak danych' };
+  }
+  const now = Date.now() / 1000;
+  if (now - Math.min(Number(t.t) || 0, Number(sp.t) || 0) > HEAT_STALE_SECONDS) {
+    return { cls: 'stale', text: '⏸ dane nieaktualne', short: 'dane nieaktualne' };
+  }
+  const diff = Number(sp.v) - Number(t.v);
+  if (diff > HEAT_HYSTERESIS) return { cls: 'heating', text: `🔥 grzeje (brakuje ${fmtNum(diff)}°C)`, short: 'grzeje' };
+  return { cls: 'ok', text: '✓ temperatura osiągnięta', short: 'osiągnięta' };
+}
+
 function roomHeatingHtml(room) {
   const c = circuitFor(room);
   if (!c) return '';
+  const heat = roomHeatState(room);
   const rows = [];
   const seen = new Set();
   [c.temp_sensor, c.setpoint_sensor, ...(c.sensors || [])].filter(Boolean).forEach(n => {
@@ -1620,6 +1678,7 @@ function roomHeatingHtml(room) {
   }
   return `<div style="margin-top:12px;border-top:1px solid var(--border);padding-top:10px;">
       <div style="font-weight:600;margin-bottom:6px;">🔥 ${escapeHtml(c.name)}</div>
+      ${heat ? `<div class="heat-state ${heat.cls}">${escapeHtml(heat.text)}</div>` : ''}
       ${rows.join('') || '<div class="empty-hint">Brak czujników w obwodzie.</div>'}
       ${ctrlHtml}
     </div>`;

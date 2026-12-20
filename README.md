@@ -899,6 +899,10 @@ panelu" niżej). Górny pasek ma pięć zakładek:
   (🅿️) leżą w ścianie: w 3D rysują się jako otwory (okno = przeszklenie
   od parapetu, drzwi/brama od podłogi). W pliku JSON element może mieć
   `"wall": [x1, y1, x2, y2]` - dokładny odcinek ściany z otworem.
+  Pomieszczenie przypisane do obwodu grzewczego pokazuje stan ogrzewania:
+  🔥 grzeje (temperatura niższa od zadanej o więcej niż 0,3°C - obrys
+  pulsuje), ✓ temperatura osiągnięta albo ⏸ dane nieaktualne (odczyt
+  starszy niż 30 min).
 - **🔒 Alarm** (`/alarm`) - uzbrajanie/rozbrajanie stref, czujki i wyjścia
   Satel, wirtualne wejścia, naruszenia, wykres aktywności alarmowej,
   dziennik zdarzeń i historia alarmów.
