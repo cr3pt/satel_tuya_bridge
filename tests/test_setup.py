@@ -933,11 +933,11 @@ class TestEbusConnectionForm:
             {"mqtt_host": "127.0.0.1", "mqtt_port": 1884},
             {"mqtt": {"topic_prefix": "dom/kociol"}},
         )
-        assert form == {"mqtt_host": "127.0.0.1", "mqtt_port": 1884, "topic_prefix": "dom/kociol"}
+        assert form == {"mqtt_host": "127.0.0.1", "mqtt_port": 1884, "ebusd_prefix": "ebusd", "topic_prefix": "dom/kociol"}
 
     def test_to_form_defaults_when_unset(self):
         form = ebus_connection_to_form({}, {})
-        assert form == {"mqtt_host": "", "mqtt_port": 1883, "topic_prefix": "home/boiler"}
+        assert form == {"mqtt_host": "", "mqtt_port": 1883, "ebusd_prefix": "ebusd", "topic_prefix": "home/boiler"}
 
     def test_patch_mirrors_host_and_port_into_boiler_output_mqtt(self):
         existing = {"ebus": {"mqtt_host": "1.2.3.4", "mqtt_port": 1883}, "satel": {"host": "9.9.9.9"}}
@@ -954,6 +954,20 @@ class TestEbusConnectionForm:
             {"mqtt_host": "1.2.3.4", "topic_prefix": "dom/kociol"}, existing,
         )
         assert patched["boiler_output"]["mqtt"]["topic_prefix"] == "dom/kociol"
+
+    def test_patch_ebusd_prefix(self):
+        existing = {"ebus": {"mqtt_host": "1.2.3.4"}}
+        patched = build_ebus_connection_patch({"mqtt_host": "1.2.3.4", "ebusd_prefix": "/kociol/"}, existing)
+        assert patched["ebus"]["ebusd_prefix"] == "kociol"
+        assert "ebusd_prefix" not in build_ebus_connection_patch(
+            {"mqtt_host": "1.2.3.4", "ebusd_prefix": "ebusd"}, patched)["ebus"]
+        assert build_ebus_connection_patch({"mqtt_host": "1.2.3.4"}, patched)["ebus"]["ebusd_prefix"] == "kociol"
+        assert ebus_connection_to_form(patched["ebus"], {})["ebusd_prefix"] == "kociol"
+
+    def test_validate_rejects_wildcards_in_prefixes(self):
+        assert validate_ebus_connection({"mqtt_host": "h", "ebusd_prefix": "ebusd/#"})
+        assert validate_ebus_connection({"mqtt_host": "h", "topic_prefix": "home boiler"})
+        assert validate_ebus_connection({"mqtt_host": "h", "ebusd_prefix": "ebusd", "topic_prefix": "dom/kociol"}) == []
 
     def test_patch_blank_topic_prefix_preserves_existing(self):
         existing = {"ebus": {"mqtt_host": "1.2.3.4"}, "boiler_output": {"mqtt": {"topic_prefix": "dom/kociol"}}}

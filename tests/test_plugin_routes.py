@@ -617,7 +617,7 @@ class TestEbusPluginPage:
 
     async def test_discover_requires_auth(self, client, monkeypatch):
         monkeypatch.setattr(
-            "plugins.ebus.routes.discover_ebus_topics", lambda host, port: ["ebusd/bai/FlowTemp"],
+            "plugins.ebus.routes.discover_ebus_topics", lambda host, port, prefix="ebusd": ["ebusd/bai/FlowTemp"],
         )
         assert (await client.post("/api/plugins/ebus/discover", json={})).status_code == 401
         resp = (await client.post("/api/plugins/ebus/discover", json={}, headers=_basic_auth_header("test_haslo_123")))
@@ -627,7 +627,7 @@ class TestEbusPluginPage:
     async def test_discover_uses_configured_mqtt_host_by_default(self, client, monkeypatch):
         captured = {}
 
-        def fake_discover(host, port):
+        def fake_discover(host, port, prefix="ebusd"):
             captured["host"] = host
             return []
 
@@ -636,7 +636,7 @@ class TestEbusPluginPage:
         assert captured["host"] == "127.0.0.1"
 
     async def test_discover_does_not_block_event_loop(self, client, monkeypatch):
-        def slow_discover(host, port):
+        def slow_discover(host, port, prefix="ebusd"):
             time.sleep(0.3)
             return ["ebusd/bai/FlowTemp"]
 
