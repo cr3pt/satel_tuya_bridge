@@ -186,3 +186,46 @@ i `10f10503` z archiwum 1 (dane menedżera 10 dla regulatora f1).
 - Mieszacz (`mm FS101...`): pompa stale włączona, podłogówka 26–33 °C.
 - Panel nie był ruszany: `programmwahl` = Auto przez całą dobę, nastawy
   `bm2` bez zmian. Dlatego nie da się jeszcze powiązać zapisów z panelem.
+
+## Konfiguracja ebusd z serwera (20.12.2026)
+
+Przejrzane pliki `wolf/*.csv`. Poprawiony `wolf/listener.csv` (nowe definicje
+pasywne `u`) leży w plikach projektu (`ebus/listener.csv` + `.diff`). Nie
+trafia do repo, bo plik ma licencję GPL innego autora.
+
+Zmiany w `listener.csv`:
+
+- `FHA_status_a` i `ODU_bc_status`: zamiast `HEX:8` pola według 05 03 blok 1
+  (płomień, pompa, modulacja, temperatury). **Uwaga:** zmienia się JSON w
+  temacie MQTT `ebusd/fha/FHA_status_a` (zamiast `p1` osobne pola).
+- Nowy obwód `kaskada`: `Demand_10_03`, `Demand_f1_10`, `Demand_30_10`,
+  `Demand_70_10` (05 07), `Burner_10_f1` (05 03), `Target_10_f1` (08 00),
+  `ErrorMessage` (FE 01).
+- `bm Temps_f1` (03 01 od f1).
+
+Notatki w `15.csv` z 12.04.2026 o `03→fe 0503` są niezgodne z danymi
+(bajt 2 to kod błędu, nie „status CWU”). Pomiar z 24 h potwierdza układ
+z tabeli wyżej. Ten typ nie działał jako `b`; jako `u` z QQ/ZZ działa
+(`listener.csv` już tak dekoduje `FHA_status_a`).
+
+### Zapisy: co jest potwierdzone
+
+Na magistrali w ciągu 2 dni były tylko **rozgłoszeniowe** zapisy `5023`
+paneli (`xx fe 5023`), w dwóch postaciach:
+
+- 5 bajtów: `znacznik, numer parametru LE, wartość LE`, np. `30fe5023 05 d8 4e2a 0100`,
+- 9 bajtów: to samo + `5d010000`, np. `10fe5023 09 fc e503 0000 5d010000`.
+
+| Definicje | Cel | Format | Ocena |
+|---|---|---|---|
+| `bm TempDhwSet`, `TempDay`, `TempDayClg`, `SetValCorrection` | 85 | `cc`+parametr + wartość + `0x0000015d` | zgodny z 9-bajtowym formatem paneli, 85 odpowiada na odczyty: **prawdopodobnie OK** |
+| `bm DhwMode`, `HtgMode` | 35 | jw. | prawdopodobnie OK |
+| `bm2 programmwahl`, krzywa, korekty, antylegionella | 35 | `00`+parametr + wartość | zgodny z 5-bajtowym formatem: **prawdopodobnie OK** |
+| `feuerung hgXX` (08.csv, 15.csv) | **03** (master kotła) | `00`+parametr + wartość + `9d010000` | sufiks `9d01` nigdy nie pojawił się na magistrali, cel nietypowy: **niepotwierdzone – nie używać** |
+
+`hg06`, `hg11`, `hg22` kocioł zwraca jako `0x8000` (nieobsługiwane); ich
+odczyt w `15.csv` można wyłączyć (mniej ruchu na magistrali).
+
+Do sterowania z bridge'a na start: `bm2 programmwahl`, `bm2 sollwertkorrektur_dhk`,
+`bm TempDhwSet`, `bm TempDay` – po jednym próbnym zapisie z odczytem
+kontrolnym, potem z limitami min/max.
