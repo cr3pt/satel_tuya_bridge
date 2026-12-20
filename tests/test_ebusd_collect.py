@@ -309,6 +309,8 @@ def test_background_start_not_failed_by_error_text_in_mqtt_payload(fake_ebusd, t
     bindir.mkdir()
     stub = bindir / "mosquitto_sub"
     stub.write_text('#!/bin/sh\necho \'2026-12-20T06:23:30+0000 ebusd/scan.08 "error: ERR: argument value out of valid range"\'\n'
+                    'echo \'2026-12-20T06:31:28+0000 ebusd/fha/FHA_status_a {\'\n'
+                    'echo \'     "error": {"value": 0},\'\n'
                     'exec sleep 300\n')
     stub.chmod(0o755)
     env = dict(os.environ, EBUSD_COLLECT_STATE_DIR=str(tmp_path), PATH=f"{bindir}:{os.environ['PATH']}")
@@ -342,3 +344,15 @@ def test_stale_state_file_is_replaced(fake_ebusd, tmp_path):
         assert "Zbieranie trwa" in status.stderr and str(out) in status.stderr
     finally:
         subprocess.run(["bash", str(SCRIPT), "stop"], capture_output=True, text=True, timeout=150, env=env)
+
+
+def test_mqtt_client_error_is_reported(fake_ebusd, tmp_path):
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    stub = bindir / "mosquitto_sub"
+    stub.write_text('#!/bin/sh\necho "Error: Connection refused" >&2\nexit 1\n')
+    stub.chmod(0o755)
+    proc = _run(fake_ebusd, tmp_path, "-m", "192.168.1.50", duration="1s",
+                env_extra={"PATH": f"{bindir}:{os.environ['PATH']}"})
+    assert proc.returncode == 0, proc.stderr
+    assert "klient MQTT zgłasza problem (zbieranie z ebusd trwa dalej): Error: Connection refused" in proc.stderr

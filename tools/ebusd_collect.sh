@@ -481,7 +481,8 @@ if [[ -n "$MQTT_HOST" ]]; then
     sleep 5
     # Tylko linie bez znacznika czasu to komunikaty klienta; treść wiadomości
     # ebusd (np. "error: ERR: ...") nie może być brana za błąd połączenia.
-    mqtt_err="$(grep -v '^[0-9]' "$OUT/mqtt.log" 2>/dev/null | grep -m1 -iE 'error|refused|unable|not found|no such')"
+    # (treść JSON bywa wielowierszowa, np. pole "error" z 05 03 - to nie błąd)
+    mqtt_err="$(grep -m1 -E '^(Error|Unable|Connection|docker: |Client .* (error|refused))' "$OUT/mqtt.log" 2>/dev/null)"
     if [[ -n "$mqtt_err" ]]; then
       log "Uwaga: klient MQTT zgłasza problem (zbieranie z ebusd trwa dalej): $mqtt_err"
     fi
