@@ -400,3 +400,60 @@ class TestBackgroundTopicDiscovery:
         discovery.start("127.0.0.1", 1883, duration_seconds=10)
         assert discovery.status()["topics"] == []
         discovery.stop()
+
+
+class FakeSnapshotClient:
+    def __init__(self, retained):
+        self.retained = retained
+        self.on_message = None
+        self.subscribed = None
+
+    def connect(self, host, port, keepalive=60):
+        self.connected = (host, port)
+
+    def subscribe(self, topic):
+        self.subscribed = topic
+        for t, v in self.retained.items():
+            self.on_message(self, None, SimpleNamespace(topic=t, payload=v.encode(), retain=True))
+
+    def loop_start(self):
+        pass
+
+    def loop_stop(self):
+        pass
+
+    def disconnect(self):
+        pass
+
+
+class TestSnapshotAndCatalog:
+    def test_snapshot_reads_retained_values(self, monkeypatch):
+        from bridge.ebus_client import snapshot_topics
+        fake = FakeSnapshotClient({"ebusd/bm/DhwSet": "45.0", "ebusd/bm/RadiatorRoomSet": "23.0"})
+        monkeypatch.setattr("bridge.ebus_client.mqtt.Client", lambda **kw: fake)
+        values = snapshot_topics("10.0.0.2", 1883, "ebusd", seconds=0)
+        assert values == {"ebusd/bm/DhwSet": "45.0", "ebusd/bm/RadiatorRoomSet": "23.0"}
+        assert fake.subscribed == "ebusd/#"
+
+    def test_snapshot_connection_error(self, monkeypatch):
+        from bridge.ebus_client import snapshot_topics
+
+        class Broken(FakeSnapshotClient):
+            def connect(self, *a, **kw):
+                raise OSError("refused")
+
+        monkeypatch.setattr("bridge.ebus_client.mqtt.Client", lambda **kw: Broken({}))
+        with pytest.raises(ConnectionError):
+            snapshot_topics("10.0.0.2", seconds=0)
+
+    def test_catalog_merge_keeps_old_topics_and_skips_commands(self, tmp_path):
+        from bridge.config_store import ConfigStore
+        from bridge.ebus_client import EbusTopicCatalog
+        cat = EbusTopicCatalog(ConfigStore(tmp_path / "c.db"))
+        assert cat.load() == {"topics": {}, "last_snapshot": None, "last_full_scan": None}
+        cat.merge({"ebusd/bm/DhwSet": "45.0", "ebusd/bm/DhwSet/get": ""}, now=100)
+        data = cat.merge({"ebusd/fha/FlowTemp": "40.1"}, full_scan=True, now=200)
+        assert set(data["topics"]) == {"ebusd/bm/DhwSet", "ebusd/fha/FlowTemp"}
+        assert data["topics"]["ebusd/bm/DhwSet"] == {"value": "45.0", "seen": 100}
+        assert (data["last_snapshot"], data["last_full_scan"]) == (200, 200)
+        assert "ebus_topics.yaml" not in ConfigStore(tmp_path / "c.db").export_yaml_bundle()

@@ -4,10 +4,15 @@
 from __future__ import annotations
 
 import asyncio
+import logging
+import threading
+import time
 
 from quart import Quart, jsonify, render_template, request
 
-from bridge.ebus_client import discover_topics as discover_ebus_topics, BackgroundTopicDiscovery
+from bridge.ebus_client import (
+    discover_topics as discover_ebus_topics, BackgroundTopicDiscovery, EbusTopicCatalog, snapshot_topics,
+)
 from bridge.ebus_control import ControlError, EbusController, effective_controls
 from dashboard.setup import (
     clean_sensors_payload,
@@ -37,6 +42,40 @@ META = PluginMeta(
 )
 
 _background_discovery = BackgroundTopicDiscovery()
+logger = logging.getLogger("plugins.ebus")
+
+SNAPSHOT_MAX_AGE = 600          # odczyt retained z brokera przy wejściu na stronę, najwyżej co 10 min
+FULL_SCAN_INTERVAL = 24 * 3600  # pełny nasłuch (także tematy bez retain) raz na dobę
+FULL_SCAN_SECONDS = 300
+_daily_scan_started = False
+_daily_scan_lock = threading.Lock()
+
+
+def _ebusd_prefix(ebus_cfg: dict) -> str:
+    return (ebus_cfg.get("ebusd_prefix") or "ebusd").strip("/") or "ebusd"
+
+
+def _daily_scan_loop(get_config_raw, get_config_store, *, initial_delay: float = 60.0,
+                     check_every: float = 3600.0, stop_event: threading.Event | None = None) -> None:
+    stop_event = stop_event or threading.Event()
+    if stop_event.wait(initial_delay):
+        return
+    while True:
+        try:
+            ebus_cfg = get_config_raw().get("ebus", {}) or {}
+            host = ebus_cfg.get("mqtt_host")
+            catalog = EbusTopicCatalog(get_config_store())
+            last = catalog.load().get("last_full_scan") or 0
+            if host and time.time() - last >= FULL_SCAN_INTERVAL:
+                logger.info("Dobowy nasłuch tematów ebusd (%s s)", FULL_SCAN_SECONDS)
+                values = snapshot_topics(host, int(ebus_cfg.get("mqtt_port", 1883)), _ebusd_prefix(ebus_cfg),
+                                         seconds=FULL_SCAN_SECONDS)
+                data = catalog.merge(values, full_scan=True)
+                logger.info("Dobowy nasłuch ebusd: %d tematów w katalogu", len(data["topics"]))
+        except Exception:
+            logger.exception("Dobowy nasłuch tematów ebusd nie powiódł się - ponowię za godzinę")
+        if stop_event.wait(check_every):
+            return
 _controllers: dict[tuple, EbusController] = {}
 
 
@@ -78,6 +117,36 @@ def register(app: Quart, *, require_auth, get_auth_guard, get_config_raw, get_co
             "saved": len(cleaned),
             "message": "Zapisano. Bridge sam przeładuje konfigurację w ciągu ok. 1-2s, bez restartu procesu.",
         })
+
+    @app.before_serving
+    async def _start_daily_topic_scan():
+        global _daily_scan_started
+        with _daily_scan_lock:
+            if _daily_scan_started:
+                return
+            _daily_scan_started = True
+        threading.Thread(target=_daily_scan_loop, args=(get_config_raw, get_config_store),
+                         name="ebus-topic-scan", daemon=True).start()
+
+    @app.route("/api/plugins/ebus/topics", methods=["GET"])
+    async def api_plugin_ebus_topics():
+        catalog = EbusTopicCatalog(get_config_store())
+        data = catalog.load()
+        ebus_cfg = get_config_raw().get("ebus", {}) or {}
+        host = ebus_cfg.get("mqtt_host")
+        stale = not data["last_snapshot"] or time.time() - data["last_snapshot"] > SNAPSHOT_MAX_AGE
+        error = None
+        if host and (request.args.get("refresh") or stale):
+            try:
+                values = await asyncio.get_event_loop().run_in_executor(
+                    None, snapshot_topics, host, int(ebus_cfg.get("mqtt_port", 1883)), _ebusd_prefix(ebus_cfg),
+                )
+                data = catalog.merge(values)
+            except ConnectionError as exc:
+                error = str(exc)
+        elif not host:
+            error = "Brak adresu brokera MQTT"
+        return jsonify({**data, "error": error})
 
     @app.route("/api/plugins/ebus/discover", methods=["POST"])
     async def api_plugin_ebus_discover():
@@ -121,13 +190,23 @@ def register(app: Quart, *, require_auth, get_auth_guard, get_config_raw, get_co
 
         return jsonify(_background_discovery.status())
 
+    merged_runs: set = set()
+
+    def _merge_finished_discovery(status: dict) -> dict:
+        # Wynik ręcznego nasłuchu trafia do katalogu raz, po jego zakończeniu.
+        run_id = _background_discovery._started_at
+        if not status.get("running") and status.get("values") and run_id not in merged_runs:
+            merged_runs.add(run_id)
+            EbusTopicCatalog(get_config_store()).merge(status["values"], full_scan=True)
+        return status
+
     @app.route("/api/plugins/ebus/discover/status")
     async def api_plugin_ebus_discover_status():
-        return jsonify(_background_discovery.status())
+        return jsonify(_merge_finished_discovery(_background_discovery.status()))
 
     @app.route("/api/plugins/ebus/discover/stop", methods=["POST"])
     async def api_plugin_ebus_discover_stop():
-        return jsonify(_background_discovery.stop())
+        return jsonify(_merge_finished_discovery(_background_discovery.stop()))
 
     @app.route("/api/plugins/ebus/connection", methods=["GET"])
     async def api_plugin_ebus_connection_get():

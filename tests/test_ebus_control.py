@@ -218,3 +218,58 @@ def test_dhw_limits(value):
     with pytest.raises(ControlError):
         _controller(fake).set_value("dhw_setpoint", value)
     assert fake.published == []
+
+
+class TestTopicsApi:
+    async def test_topics_reads_broker_and_caches(self, client, monkeypatch):  # noqa: F811
+        calls = []
+
+        def fake_snapshot(host, port, prefix, seconds=3.0):
+            calls.append((host, port, prefix))
+            return {"ebusd/bm/DhwSet": "45.0", "ebusd/bm/DhwSet/get": ""}
+
+        monkeypatch.setattr(ebus_routes, "snapshot_topics", fake_snapshot)
+        auth = _basic_auth_header("test_haslo_123")
+        data = await (await client.get("/api/plugins/ebus/topics", headers=auth)).get_json()
+        assert list(data["topics"]) == ["ebusd/bm/DhwSet"]
+        assert data["error"] is None and data["last_snapshot"]
+        await client.get("/api/plugins/ebus/topics", headers=auth)
+        assert len(calls) == 1  # świeży katalog - bez ponownego łączenia z brokerem
+        await client.get("/api/plugins/ebus/topics?refresh=1", headers=auth)
+        assert calls == [("127.0.0.1", 1883, "ebusd")] * 2
+
+    async def test_topics_broker_down_returns_catalog_with_error(self, client, monkeypatch):  # noqa: F811
+        def broken(*a, **kw):
+            raise ConnectionError("Nie udało się połączyć")
+
+        monkeypatch.setattr(ebus_routes, "snapshot_topics", broken)
+        data = await (await client.get("/api/plugins/ebus/topics",
+                                       headers=_basic_auth_header("test_haslo_123"))).get_json()
+        assert data["topics"] == {} and "połączyć" in data["error"]
+
+
+def test_daily_scan_runs_full_listen_once_per_day(tmp_path, monkeypatch):
+    from bridge.config_store import ConfigStore
+    from bridge.ebus_client import EbusTopicCatalog
+
+    store = ConfigStore(tmp_path / "c.db")
+    calls = []
+
+    def fake_snapshot(host, port, prefix, seconds=3.0):
+        calls.append(seconds)
+        return {"ebusd/fha/FlowTemp": "40.0"}
+
+    monkeypatch.setattr(ebus_routes, "snapshot_topics", fake_snapshot)
+    cfg = {"ebus": {"mqtt_host": "10.0.0.2"}}
+
+    class StopAfter:
+        n = 0
+
+        def wait(self, timeout):
+            StopAfter.n += 1
+            return StopAfter.n > 3  # start + 2 sprawdzenia, potem koniec
+
+    ebus_routes._daily_scan_loop(lambda: cfg, lambda: store, initial_delay=0, check_every=0, stop_event=StopAfter())
+    assert calls == [ebus_routes.FULL_SCAN_SECONDS]  # drugie sprawdzenie: mniej niż doba od skanu
+    data = EbusTopicCatalog(store).load()
+    assert "ebusd/fha/FlowTemp" in data["topics"] and data["last_full_scan"]
