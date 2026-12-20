@@ -215,3 +215,40 @@ def test_background_start_error_is_reported(tmp_path):
                           stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30, env=env)
     assert proc.returncode != 0
     assert "brak połączenia" in proc.stderr and "nie wystartowało" in proc.stderr
+
+
+def test_ctrl_c_during_interactive_wait_keeps_commands_intact(fake_ebusd, tmp_path):
+    # Ctrl+C w trakcie "IFS= read" - polecenia końcowe nie mogą się skleić
+    # ("find-a-F..." -> ERR: command not found).
+    import pty
+    import signal
+    import time
+
+    master, slave = pty.openpty()
+    logfile = tmp_path / "ebusd.log"
+    logfile.touch()
+    out = tmp_path / "out"
+    env = dict(os.environ, EBUSD_COLLECT_STATE_DIR=str(tmp_path))
+    proc = subprocess.Popen(
+        ["bash", str(SCRIPT), "-p", str(fake_ebusd), "-d", "1h", "-s", "0", "-r", "off",
+         "-l", str(logfile), "-o", str(out)],
+        stdin=slave, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env,
+    )
+    try:
+        deadline = time.time() + 30
+        while time.time() < deadline and not any(out.glob("*/collect.log")):
+            time.sleep(0.2)
+        collect_log = next(out.glob("*/collect.log"))
+        while time.time() < deadline and "Zbieram do" not in collect_log.read_text():
+            time.sleep(0.2)
+        time.sleep(1)
+        proc.send_signal(signal.SIGINT)
+        _, err = proc.communicate(timeout=60)
+    finally:
+        os.close(master)
+        os.close(slave)
+        if proc.poll() is None:
+            proc.kill()
+    run_dir = collect_log.parent
+    assert "bai,FlowTemp" in (run_dir / "find_end.csv").read_text(), err
+    assert "3008b5100100" in (run_dir / "grab_end.txt").read_text(), err

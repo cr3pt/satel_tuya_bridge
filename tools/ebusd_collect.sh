@@ -200,6 +200,9 @@ fi
 # --- komunikacja z ebusd ----------------------------------------------------
 # ebusctl, jeśli jest; w przeciwnym razie bezpośrednio przez TCP (bash /dev/tcp).
 ebus_cmd() {
+  # Gdy finish() rusza z pułapki Ctrl+C w trakcie "IFS= read", tymczasowe
+  # IFS= nadal obowiązuje i "$*" skleiłoby słowa ("find-a-F..." -> ERR).
+  local IFS=$' \t\n'
   if have ebusctl; then
     timeout "$CMD_TIMEOUT" ebusctl -s "$HOST" -p "$PORT" "$@"
     return
