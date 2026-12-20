@@ -42,12 +42,17 @@ def discover_topics(mqtt_host: str, mqtt_port: int = 1883, topic_prefix: str = "
     return sorted(topics)
 
 
+MAX_DISCOVERED_VALUES = 2000
+MAX_VALUE_PREVIEW = 160
+
+
 class BackgroundTopicDiscovery:
 
     def __init__(self):
         self._lock = threading.Lock()
         self._client: mqtt.Client | None = None
         self._topics: set[str] = set()
+        self._values: dict[str, str] = {}
         self._running = False
         self._started_at: float | None = None
         self._duration_seconds: float = 0.0
@@ -62,6 +67,9 @@ class BackgroundTopicDiscovery:
             def _on_message(client, userdata, msg) -> None:
                 with self._lock:
                     self._topics.add(msg.topic)
+                    if len(self._values) < MAX_DISCOVERED_VALUES or msg.topic in self._values:
+                        payload = getattr(msg, "payload", b"") or b""
+                        self._values[msg.topic] = payload.decode(errors="replace").strip()[:MAX_VALUE_PREVIEW]
 
             client = mqtt.Client(callback_api_version=mqtt.CallbackAPIVersion.VERSION2)
             client.on_message = _on_message
@@ -74,6 +82,7 @@ class BackgroundTopicDiscovery:
             client.loop_start()
 
             self._topics = set()
+            self._values = {}
             self._client = client
             self._running = True
             self._started_at = time.time()
@@ -104,6 +113,7 @@ class BackgroundTopicDiscovery:
             return {
                 "running": self._running,
                 "topics": sorted(self._topics),
+                "values": dict(self._values),
                 "elapsed_seconds": round(elapsed, 1),
                 "duration_seconds": self._duration_seconds,
             }

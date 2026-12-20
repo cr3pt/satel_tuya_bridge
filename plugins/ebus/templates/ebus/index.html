@@ -60,7 +60,18 @@
   .conn-grid { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 12px; margin-bottom: 12px; }
   .conn-grid .field label { display: block; font-size: 12.5px; color: var(--muted); margin-bottom: 4px; }
   @media (max-width: 640px) { .conn-grid { grid-template-columns: 1fr; } }
+  .topic-filter { max-width: 320px; margin-bottom: 8px; }
+  .topic-table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  .topic-table td { padding: 4px 6px; border-bottom: 1px solid var(--border); vertical-align: middle; }
+  .topic-table td.val { color: var(--muted); font-family: monospace; word-break: break-all; }
+  .topic-table button { padding: 3px 10px; font-size: 12px; }
+  .topic-wrap { max-height: 360px; overflow-y: auto; }
+  .chart-pick { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 12.5px; color: var(--muted); margin-bottom: 10px; }
+  .chart-pick label { display: flex; align-items: center; gap: 4px; }
+  .chart-box { position: relative; height: 320px; margin-top: 12px; }
+  select { background: #262a32; color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; font-size: 13px; }
 </style>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.5.1/chart.umd.min.js"></script>
 </head>
 <body>
 {% include "_nav.html" %}
@@ -144,6 +155,7 @@
     <button type="button" class="secondary" id="discoverStopBtn" style="display:none;">⏹ Zatrzymaj teraz</button>
     <span class="discover-status" id="discoverStatus"></span>
   </div>
+  <input type="text" id="topicFilter" class="topic-filter" placeholder="filtruj po nazwie (np. DhwSet, bm/)" hidden>
   <div id="discoveredTopics" style="font-size: 12.5px; color: var(--muted);"></div>
 </div>
 
@@ -155,6 +167,26 @@
   </div>
   <div id="controlsRows"></div>
   <div id="controlsMsg" class="msg-box"></div>
+</div>
+
+<div class="section" id="chartsSection">
+  <h2>📈 Wykresy</h2>
+  <div class="section-hint">
+    Czujniki z zaznaczoną <strong>Historią</strong> - zaznacz, które pokazać na wspólnym wykresie.
+    Wartości tekstowe nie trafiają na wykres.
+  </div>
+  <div class="chart-pick" id="chartPick"></div>
+  <div class="actions-bar" style="margin-top:0;">
+    <select id="chartRange">
+      <option value="6">6 godzin</option>
+      <option value="24" selected>24 godziny</option>
+      <option value="168">7 dni</option>
+      <option value="720">30 dni</option>
+    </select>
+    <button type="button" class="secondary" id="chartRefreshBtn">Odśwież</button>
+    <span class="discover-status" id="chartStatus"></span>
+  </div>
+  <div class="chart-box"><canvas id="ebusChart"></canvas></div>
 </div>
 
 <div class="section" id="sensorsSection">
@@ -350,7 +382,6 @@ let pollTimer = null;
 
 function renderDiscoverStatus(status) {
   const el = document.getElementById('discoverStatus');
-  const topicsEl = document.getElementById('discoveredTopics');
   const startBtn = document.getElementById('discoverStartBtn');
   const stopBtn = document.getElementById('discoverStopBtn');
   if (status.running) {
@@ -363,7 +394,8 @@ function renderDiscoverStatus(status) {
     stopBtn.style.display = 'none';
     if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
   }
-  topicsEl.textContent = (status.topics || []).length ? 'Wykryte tematy: ' + status.topics.join(', ') : '';
+  lastDiscover = status || { topics: [], values: {} };
+  renderDiscoveredTopics();
 }
 
 async function pollDiscoverStatus() {
@@ -443,6 +475,152 @@ function renderControls(controls) {
     document.getElementById('controlsRows').textContent = 'Nie udało się wczytać sterowań: ' + e;
   }
 })();
+
+// --- wykryte tematy: dodawanie czujnika po nazwie -------------------------
+var lastDiscover = { topics: [], values: {} };
+
+function sensorNameFromTopic(topic) {
+  const parts = topic.split('/').filter(Boolean);
+  const tail = parts.slice(parts[0] === 'ebusd' ? 1 : 0).join('_');
+  return tail.replace(/[^A-Za-z0-9_]+/g, '_').replace(/^_+|_+$/g, '').toLowerCase() || 'czujnik';
+}
+
+function configuredTopics() {
+  return new Set(Array.from(document.querySelectorAll('#sensorsRows .s-topic')).map(i => i.value.trim()));
+}
+
+function addSensorFromTopic(topic) {
+  const existing = new Set(Array.from(document.querySelectorAll('#sensorsRows .s-name')).map(i => i.value.trim()));
+  let name = sensorNameFromTopic(topic), n = 2;
+  while (existing.has(name)) name = sensorNameFromTopic(topic) + '_' + (n++);
+  addSensorRow({ name, label: topic.split('/').slice(-2).join(' '), mqtt_topic: topic,
+                 targets: { history: true, mqtt_publish: false, tuya_virtual_device: false, tuya_dp: '' } });
+  showMsg('sensorsMsg', true, `Dodano "${name}" - kliknij "Zapisz czujniki", żeby zaczął się zapisywać do historii.`);
+  renderDiscoveredTopics();
+}
+
+function renderDiscoveredTopics() {
+  const box = document.getElementById('discoveredTopics');
+  const filterEl = document.getElementById('topicFilter');
+  const topics = (lastDiscover.topics || []).filter(t => !/\/(get|set|list)$/.test(t));
+  box.textContent = '';
+  filterEl.hidden = topics.length === 0;
+  if (!topics.length) return;
+  const q = filterEl.value.trim().toLowerCase();
+  const shown = topics.filter(t => !q || t.toLowerCase().includes(q));
+  const have = configuredTopics();
+  const info = document.createElement('div');
+  info.textContent = `Wykryte tematy: ${topics.length}` + (q ? `, pasujące: ${shown.length}` : '');
+  info.style.marginBottom = '6px';
+  const wrap = document.createElement('div');
+  wrap.className = 'topic-wrap';
+  const table = document.createElement('table');
+  table.className = 'topic-table';
+  for (const t of shown) {
+    const tr = document.createElement('tr');
+    const tdT = document.createElement('td'); tdT.textContent = t;
+    const tdV = document.createElement('td'); tdV.className = 'val'; tdV.textContent = (lastDiscover.values || {})[t] ?? '';
+    const tdB = document.createElement('td');
+    if (have.has(t)) {
+      tdB.textContent = '✓ dodany';
+    } else {
+      const b = document.createElement('button');
+      b.type = 'button'; b.className = 'secondary'; b.textContent = '+ dodaj';
+      b.addEventListener('click', () => addSensorFromTopic(t));
+      tdB.append(b);
+    }
+    tr.append(tdT, tdV, tdB);
+    table.append(tr);
+  }
+  wrap.append(table);
+  box.append(info, wrap);
+}
+document.getElementById('topicFilter').addEventListener('input', renderDiscoveredTopics);
+
+
+// --- wykresy z historii ---------------------------------------------------
+const CHART_COLORS = ['#4d8dfd', '#3dd68c', '#f5a623', '#e5484d', '#b37feb', '#2ec5d3', '#f06595', '#a3d65c'];
+let ebusChart = null, chartSensors = [];
+const CHART_PICK_KEY = 'ebus_chart_pick';
+
+function savedPick() {
+  try { return new Set(JSON.parse(localStorage.getItem(CHART_PICK_KEY) || '[]')); } catch (e) { return new Set(); }
+}
+
+async function loadChartSensors() {
+  const sensors = await (await fetch('/api/plugins/ebus/sensors')).json();
+  chartSensors = (sensors || []).filter(s => s.targets?.history);
+  const pick = document.getElementById('chartPick');
+  pick.textContent = '';
+  if (!chartSensors.length) {
+    pick.textContent = 'Brak czujników z zaznaczoną Historią - dodaj je niżej (np. z wykrytych tematów).';
+    return;
+  }
+  const saved = savedPick();
+  const useDefault = ![...saved].some(n => chartSensors.some(s => s.name === n));
+  chartSensors.forEach((s, i) => {
+    const label = document.createElement('label');
+    const cb = document.createElement('input');
+    cb.type = 'checkbox'; cb.value = s.name;
+    cb.checked = useDefault ? i < 4 : saved.has(s.name);
+    cb.addEventListener('change', () => {
+      localStorage.setItem(CHART_PICK_KEY, JSON.stringify(pickedSensors()));
+      drawEbusChart();
+    });
+    label.append(cb, document.createTextNode(s.label || s.name));
+    pick.append(label);
+  });
+  drawEbusChart();
+}
+
+function pickedSensors() {
+  return Array.from(document.querySelectorAll('#chartPick input:checked')).map(i => i.value);
+}
+
+async function drawEbusChart() {
+  const status = document.getElementById('chartStatus');
+  if (typeof Chart === 'undefined') { status.textContent = 'Nie udało się wczytać biblioteki wykresów.'; return; }
+  const names = pickedSensors();
+  const hours = parseFloat(document.getElementById('chartRange').value);
+  const xMax = Date.now(), xMin = xMax - hours * 3600e3;
+  status.textContent = names.length ? 'Wczytuję...' : 'Zaznacz czujniki do wykresu.';
+  const datasets = await Promise.all(names.map(async (n, i) => {
+    let data = [];
+    try {
+      const resp = await fetch(`/api/history?sensor=${encodeURIComponent(n)}&hours=${hours}`);
+      if (resp.ok) data = await resp.json();
+    } catch (e) { /* pusta seria */ }
+    const s = chartSensors.find(x => x.name === n);
+    const color = CHART_COLORS[i % CHART_COLORS.length];
+    return { label: s?.label || n,
+             data: (Array.isArray(data) ? data : []).filter(d => typeof d.v === 'number').map(d => ({ x: d.t * 1000, y: d.v })),
+             borderColor: color, backgroundColor: color + '22', pointRadius: 0, tension: 0.2, borderWidth: 1.8 };
+  }));
+  if (ebusChart) ebusChart.destroy();
+  ebusChart = new Chart(document.getElementById('ebusChart'), {
+    type: 'line', data: { datasets },
+    options: {
+      maintainAspectRatio: false, parsing: false, animation: false,
+      interaction: { mode: 'nearest', axis: 'x', intersect: false },
+      scales: {
+        x: { type: 'linear', min: xMin, max: xMax,
+             ticks: { color: '#8b93a1', maxTicksLimit: 8,
+                      callback: v => new Date(v).toLocaleString('pl-PL', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) },
+             grid: { color: '#2c3038' } },
+        y: { ticks: { color: '#8b93a1' }, grid: { color: '#2c3038' } },
+      },
+      plugins: { legend: { labels: { color: '#e6e8eb' } },
+                 tooltip: { callbacks: { title: items => items.length ? new Date(items[0].parsed.x).toLocaleString('pl-PL') : '' } } },
+    },
+  });
+  const empty = datasets.filter(d => !d.data.length).map(d => d.label);
+  status.textContent = !names.length ? 'Zaznacz czujniki do wykresu.'
+    : empty.length ? `Brak danych w tym okresie: ${empty.join(', ')}` : '';
+}
+document.getElementById('chartRange').addEventListener('change', drawEbusChart);
+document.getElementById('chartRefreshBtn').addEventListener('click', loadChartSensors);
+document.getElementById('saveSensorsBtn').addEventListener('click', () => setTimeout(loadChartSensors, 1500));
+loadChartSensors();
 </script>
 </body>
 </html>

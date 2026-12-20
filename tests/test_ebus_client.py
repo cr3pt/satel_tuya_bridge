@@ -329,6 +329,21 @@ class TestBackgroundTopicDiscovery:
         assert status["topics"] == ["ebusd/bm/FlowTemp", "ebusd/fha/FlowTemp"]
         discovery.stop()
 
+    def test_status_keeps_last_payload_preview(self, monkeypatch):
+        fake = FakeMqttClientBg()
+        monkeypatch.setattr("bridge.ebus_client.mqtt.Client", lambda **kw: fake)
+
+        discovery = BackgroundTopicDiscovery()
+        discovery.start("127.0.0.1", 1883, duration_seconds=10)
+        fake.on_message(fake, None, SimpleNamespace(topic="ebusd/bm/DhwSet", payload=b'{"value": {"value": 45.0}}'))
+        fake.on_message(fake, None, SimpleNamespace(topic="ebusd/bm/DhwSet", payload=b"55.0"))
+        fake.on_message(fake, None, SimpleNamespace(topic="ebusd/bm/Long", payload=b"x" * 500))
+
+        status = discovery.status()
+        assert status["values"]["ebusd/bm/DhwSet"] == "55.0"
+        assert len(status["values"]["ebusd/bm/Long"]) == 160
+        discovery.stop()
+
     def test_stop_disconnects_and_marks_not_running(self, monkeypatch):
         fake = FakeMqttClientBg()
         monkeypatch.setattr("bridge.ebus_client.mqtt.Client", lambda **kw: fake)
