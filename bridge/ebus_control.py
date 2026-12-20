@@ -54,6 +54,23 @@ SAFE_CONTROLS: dict[str, SafeControl] = {
         min=15.0, max=26.0, step=0.5, unit="°C",
         note="Panel RM-2 przejmuje nową wartość z BM-2 z opóźnieniem kilku-kilkunastu minut.",
     ),
+    "radiator_setpoint": SafeControl(
+        id="radiator_setpoint",
+        label="Zadana temperatura pokojowa - grzejniki (BM-2, obwód bezpośredni)",
+        # config_bm2.csv: w/r,bm,RadiatorRoomSet -> 35 5023/5022 param 0x277d
+        set_topic="bm/RadiatorRoomSet",
+        readback_topic="bm/RadiatorRoomSet",
+        min=15.0, max=26.0, step=0.5, unit="°C",
+    ),
+    "dhw_setpoint": SafeControl(
+        id="dhw_setpoint",
+        label="Zadana temperatura ciepłej wody (BM-2)",
+        # config_bm2.csv: w/r,bm,DhwSet -> 35 5023/5022 param 0x0013
+        set_topic="bm/DhwSet",
+        readback_topic="bm/DhwSet",
+        min=40.0, max=60.0, step=1.0, unit="°C",
+        note="Podniesienie nastawy powyżej bieżącej temperatury zasobnika od razu uruchamia ładowanie CWU.",
+    ),
 }
 
 MIN_INTERVAL_SECONDS = 10.0

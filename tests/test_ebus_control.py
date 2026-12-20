@@ -110,7 +110,9 @@ def test_unknown_control_rejected():
 
 def test_config_can_only_narrow_range_and_disable():
     cfg = {**CFG, "controls": {"room_setpoint": {"min": 10, "max": 22}, "evil": {"max": 90}}}
-    (ctrl,) = effective_controls(cfg)
+    ctrl = effective_controls(cfg)[0]
+    assert ctrl["id"] == "room_setpoint"
+    assert "evil" not in [c["id"] for c in effective_controls(cfg)]
     assert (ctrl["min"], ctrl["max"]) == (15.0, 22.0)
     with pytest.raises(ControlError, match="zakresem"):
         _controller(FakeClient(), cfg).set_value("room_setpoint", 23)
@@ -172,7 +174,7 @@ class TestControlsApi:
         resp = await client.get("/api/plugins/ebus/controls", headers=_basic_auth_header("test_haslo_123"))
         assert resp.status_code == 200
         data = await resp.get_json()
-        assert [c["id"] for c in data] == ["room_setpoint"]
+        assert [c["id"] for c in data] == ["room_setpoint", "radiator_setpoint", "dhw_setpoint"]
 
     async def test_write_requires_auth(self, client):  # noqa: F811
         resp = await client.post("/api/plugins/ebus/controls/room_setpoint", json={"value": 21.5})
@@ -197,3 +199,22 @@ class TestControlsApi:
                                  headers=_basic_auth_header("test_haslo_123"))
         assert resp.status_code == 504
         assert "23" in (await resp.get_json())["error"]
+
+
+def test_radiator_and_dhw_controls():
+    fake = FakeClient()
+    ctl = _controller(fake)
+    assert ctl.set_value("radiator_setpoint", 22)["confirmed"]
+    assert ("ebusd/bm/RadiatorRoomSet/set", "22") in fake.published
+    assert ("ebusd/bm/RadiatorRoomSet/get", "") in fake.published
+    fake2 = FakeClient()
+    assert _controller(fake2).set_value("dhw_setpoint", 55)["confirmed"]
+    assert ("ebusd/bm/DhwSet/set", "55") in fake2.published
+
+
+@pytest.mark.parametrize("value", [39, 61, 50.5])
+def test_dhw_limits(value):
+    fake = FakeClient()
+    with pytest.raises(ControlError):
+        _controller(fake).set_value("dhw_setpoint", value)
+    assert fake.published == []
