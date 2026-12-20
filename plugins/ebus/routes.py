@@ -8,6 +8,7 @@ import asyncio
 from quart import Quart, jsonify, render_template, request
 
 from bridge.ebus_client import discover_topics as discover_ebus_topics, BackgroundTopicDiscovery
+from bridge.ebus_control import ControlError, EbusController, effective_controls
 from dashboard.setup import (
     clean_sensors_payload,
     ebus_connection_to_form, build_ebus_connection_patch, validate_ebus_connection,
@@ -36,6 +37,18 @@ META = PluginMeta(
 )
 
 _background_discovery = BackgroundTopicDiscovery()
+_controllers: dict[tuple, EbusController] = {}
+
+
+def _controller_for(ebus_cfg: dict) -> EbusController:
+    # Jeden kontroler na zestaw ustawień - limit częstotliwości zapisów działa między żądaniami.
+    key = (ebus_cfg.get("mqtt_host"), ebus_cfg.get("mqtt_port", 1883), ebus_cfg.get("ebusd_prefix"),
+           repr(ebus_cfg.get("controls")))
+    ctrl = _controllers.get(key)
+    if ctrl is None:
+        _controllers.clear()
+        ctrl = _controllers[key] = EbusController(ebus_cfg)
+    return ctrl
 
 
 def register(app: Quart, *, require_auth, get_auth_guard, get_config_raw, get_config_store,
@@ -140,6 +153,31 @@ def register(app: Quart, *, require_auth, get_auth_guard, get_config_raw, get_co
             "message": "Zapisano. Zmiany zaczną działać po restarcie procesu bridge'a - "
                        "użyj przycisku restartu w zakładce ⚙ Ustawienia -> Ogólne.",
         })
+
+    @app.route("/api/plugins/ebus/controls", methods=["GET"])
+    async def api_plugin_ebus_controls_get():
+        return jsonify(effective_controls(get_config_raw().get("ebus", {})))
+
+    @app.route("/api/plugins/ebus/controls/<control_id>", methods=["POST"])
+    @require_auth(get_guard=get_auth_guard)
+    async def api_plugin_ebus_control_set(control_id: str):
+        payload = await request.get_json(silent=True)
+        if not isinstance(payload, dict) or "value" not in payload:
+            return jsonify({"error": "Brak wartości do zapisu"}), 400
+        controller = _controller_for(get_config_raw().get("ebus", {}) or {})
+        try:
+            result = await asyncio.get_event_loop().run_in_executor(
+                None, controller.set_value, control_id, payload["value"],
+            )
+        except ControlError as exc:
+            return jsonify({"error": str(exc)}), 400
+        except ConnectionError as exc:
+            return jsonify({"error": str(exc)}), 502
+        if not result["confirmed"]:
+            seen = result["readback"]
+            return jsonify({**result, "error": "Zapis wysłany, ale odczyt zwrotny go nie potwierdził"
+                            + (f" (odczyt: {seen:g})" if seen is not None else " (brak odczytu)")}), 504
+        return jsonify(result)
 
     def _get_ebus_section() -> dict:
         return get_config_store().get("config").get("ebus", {})
