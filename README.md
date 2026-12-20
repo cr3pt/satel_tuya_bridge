@@ -707,7 +707,7 @@ zwrotnym (lista `SAFE_CONTROLS` w `bridge/ebus_control.py`). Na razie jest to:
 
 | id | parametr | zakres | zapis | potwierdzenie |
 |---|---|---|---|---|
-| `room_setpoint` | zadana temperatura pokojowa RM-2 / BM-2 (param 0x0117) | 15-25 °C co 0,5 | `ebusd/rm2/TempRoomSet/set` (85, 5023) | `ebusd/bm/Temp_ECO_ABS` (85, 5022) |
+| `room_setpoint` | zadana temperatura pokojowa RM-2 / BM-2 (param 0x0117) | 15-26 °C co 0,5 | `ebusd/rm2/TempRoomSet/set` (85, 5023) | `ebusd/bm/Temp_ECO_ABS` (85, 5022) |
 
 Wymaga definicji `w,rm2,TempRoomSet` w `75.csv` ebusd. ebusd przy tym zapisie
 zgłasza `read timeout` (BM-2 tylko potwierdza telegram) - to normalne, o

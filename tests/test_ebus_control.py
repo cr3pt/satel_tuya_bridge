@@ -93,7 +93,7 @@ def test_retained_value_is_not_a_confirmation():
     assert _controller(fake).set_value("room_setpoint", 21.5)["confirmed"] is False
 
 
-@pytest.mark.parametrize("value", [14.5, 25.5, "abc", None, float("nan"), float("inf"), True, 21.3])
+@pytest.mark.parametrize("value", [14.5, 26.5, "abc", None, float("nan"), float("inf"), True, 21.3])
 def test_rejects_bad_values_before_sending(value):
     fake = FakeClient()
     with pytest.raises(ControlError):

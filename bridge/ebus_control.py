@@ -51,7 +51,7 @@ SAFE_CONTROLS: dict[str, SafeControl] = {
         set_topic="rm2/TempRoomSet",
         # 35..bm.csv: r,,Temp_ECO_ABS -> 85 5022 1701 (ta sama komórka w BM-2)
         readback_topic="bm/Temp_ECO_ABS",
-        min=15.0, max=25.0, step=0.5, unit="°C",
+        min=15.0, max=26.0, step=0.5, unit="°C",
         note="Panel RM-2 przejmuje nową wartość z BM-2 z opóźnieniem kilku-kilkunastu minut.",
     ),
 }
