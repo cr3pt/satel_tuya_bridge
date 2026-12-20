@@ -890,7 +890,12 @@ panelu" niżej). Górny pasek ma pięć zakładek:
   czujników nad ikonami, temperatura pomieszczeń przypisanych do obwodu
   grzewczego i ustawianie jej z panelu bocznego, tryb 🎛 Sterowanie
   (klik przełącza włącznik Tuya), karty włączników/urządzeń AGD, wykres
-  historii wybranych czujników i własne wykresy.
+  historii wybranych czujników i własne wykresy. Plan można obracać
+  (⟲ ⟳, co 15°) i przełączyć w **🧊 3D** (perspektywa ze ścianami,
+  przeciąganie tła obraca i pochyla widok) - bez dodatkowych bibliotek
+  (CSS 3D), ustawienie pamięta przeglądarka. Plan rysuje się w
+  Ustawienia -> Mapa albo wczytuje z pliku JSON (**📥 Importuj plan**;
+  **📤 Eksportuj** = kopia zapasowa mapy).
 - **🔒 Alarm** (`/alarm`) - uzbrajanie/rozbrajanie stref, czujki i wyjścia
   Satel, wirtualne wejścia, naruszenia, wykres aktywności alarmowej,
   dziennik zdarzeń i historia alarmów.

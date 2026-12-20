@@ -1879,6 +1879,8 @@ class TestMainTabs:
         edit = await (await client.get("/settings/map", headers=auth)).get_data(as_text=True)
         assert 'id="saveMapBtn"' not in live and 'id="modeEditBtn"' not in live
         assert 'id="saveMapBtn"' in edit and 'id="modeEditBtn"' in edit
+        assert 'id="view3dBtn"' in live and 'id="rotRightBtn"' in live and 'id="importMapBtn"' not in live
+        assert 'id="importMapBtn"' in edit and 'id="view3dBtn"' not in edit
 
     async def test_energy_tab_hides_configuration(self, client):
         auth = _basic_auth_header("test_haslo_123")

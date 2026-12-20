@@ -72,7 +72,21 @@
     height: calc(100vh - 300px); min-height: 420px; max-height: 1400px;
     resize: vertical;
   }
-  .canvas { position: relative; width: 1800px; height: 1100px; }
+  .canvas { position: relative; width: 1800px; height: 1100px; transition: transform .25s ease; }
+  .canvas-wrap.view3d { perspective: 1800px; }
+  .canvas.rotating { transition: none; }
+  .canvas.view3d { transform-style: preserve-3d; }
+  .canvas.rotated svg.rooms-layer text { display: none; }
+  .canvas .walls3d { position: absolute; left: 0; top: 0; width: 0; height: 0; transform-style: preserve-3d; pointer-events: none; }
+  .canvas .wall3d { position: absolute; transform-origin: 0 0; background: rgba(160,175,200,.28);
+    border-top: 2px solid rgba(220,228,240,.75); box-sizing: border-box; backface-visibility: visible; }
+  .canvas .label3d { position: absolute; white-space: nowrap; pointer-events: none; text-align: center;
+    font-size: 13px; color: var(--text); text-shadow: 0 1px 3px #000; transform-origin: 50% 100%; }
+  .canvas .label3d .t { color: #f2b93d; font-weight: 600; font-size: 12.5px; }
+  .canvas.view3d .map-icon, .canvas.view3d .map-furniture { transform-origin: 50% 100%; }
+  .rot-controls { display: inline-flex; align-items: center; gap: 6px; margin-left: 10px; flex-wrap: wrap; }
+  .rot-controls input[type=range] { width: 110px; }
+  .rot-controls .rot-label { font-size: 12px; color: var(--muted); min-width: 44px; }
   svg.rooms-layer { position: absolute; top: 0; left: 0; width: 100%; height: 100%; }
   svg.rooms-layer polygon { cursor: default; }
   svg.rooms-layer polygon.selectable { cursor: pointer; }
@@ -175,6 +189,8 @@
   obwodu grzewczego - temperaturę. <strong>👁 Podgląd</strong> - klik w ikonę lub pomieszczenie
   pokazuje szczegóły (w pomieszczeniu z obwodem grzewczym można też ustawić temperaturę).
   <strong>🎛 Sterowanie</strong> - klik w ikonę włącznika Tuya od razu go przełącza.
+  <strong>⟲ ⟳</strong> obracają plan, <strong>🧊 3D</strong> pokazuje go w perspektywie ze ścianami -
+  przeciągnij tło, żeby obracać (poziomo) i pochylać (pionowo); ustawienie zapamiętuje przeglądarka.
   Rysowanie planu i przypisywanie urządzeń: <a href="/settings/map" style="color:var(--accent);">⚙ Ustawienia -&gt; Mapa</a>.
 </div>
 {% else %}
@@ -203,6 +219,8 @@
   (w każdym trybie) pokazuje, jakie
   urządzenia w nim są i jakie reguły ruchu/flow ich używają - liczba pod
   nazwą pomieszczenia (🎬 reguły · 🔀 flow) widać od razu, bez klikania.
+  <strong>📥 Importuj plan</strong> wczytuje pomieszczenia z pliku JSON (np. przygotowanego z rzutu),
+  <strong>📤 Eksportuj</strong> zapisuje całą mapę do pliku (kopia zapasowa).
   Pomieszczeniu można przypisać obwód grzewczy (zakładka 🔥 Ogrzewanie) - wtedy na
   mapie widać jego temperaturę i można ją ustawić.
   Pamiętaj o "💾 Zapisz mapę" - zmiany nie zapisują się same.
@@ -252,6 +270,22 @@
       <button type="button" class="secondary" id="zoomInBtn" title="Powiększ">➕</button>
       <button type="button" class="secondary" id="zoomFitBtn">🔍 Dopasuj widok</button>
       <button type="button" class="secondary" id="zoomResetBtn">100%</button>
+      {% if map_mode != 'edit' %}
+      <span class="rot-controls">
+        <button type="button" class="secondary" id="view3dBtn" title="Widok 3D (przeciągnij tło, żeby obracać)">🧊 3D</button>
+        <button type="button" class="secondary" id="rotLeftBtn" title="Obróć w lewo o 15°">⟲</button>
+        <button type="button" class="secondary" id="rotRightBtn" title="Obróć w prawo o 15°">⟳</button>
+        <span class="rot-label" id="rotLabel">0°</span>
+        <label class="rot-label" id="tiltBox" title="Nachylenie widoku 3D">↕ <input type="range" id="tiltRange" min="0" max="70" step="1"></label>
+        <button type="button" class="secondary" id="rotResetBtn" title="Widok z góry, bez obrotu">↺ Reset</button>
+      </span>
+      {% else %}
+      <span class="rot-controls">
+        <button type="button" class="secondary" id="importMapBtn" title="Wczytaj plan z pliku JSON (np. przygotowany z rzutu)">📥 Importuj plan</button>
+        <button type="button" class="secondary" id="exportMapBtn" title="Pobierz mapę jako plik JSON">📤 Eksportuj</button>
+        <input type="file" id="importMapFile" accept=".json,application/json" style="display:none;">
+      </span>
+      {% endif %}
     </div>
     <div class="canvas-wrap" id="canvasWrap">
       <div class="canvas" id="canvas">
@@ -999,6 +1033,179 @@ function renderCanvas() {
   canvasEl.querySelectorAll('.map-icon, .map-furniture').forEach(el => el.remove());
   mapData.icons.forEach(icon => canvasEl.appendChild(buildIconEl(icon)));
   mapData.furniture.forEach(item => canvasEl.appendChild(buildFurnitureEl(item)));
+  applyView3d();
+}
+
+// ---- Obracanie i widok 3D (tylko zakładka Mapa; edycja planu zawsze płasko z góry) ----
+const WALL_HEIGHT = 46;
+let view3d = { on: false, angle: 0, tilt: 55 };
+try { Object.assign(view3d, JSON.parse(localStorage.getItem('mapView3d') || '{}')); } catch (e) { }
+function saveView3d() { try { localStorage.setItem('mapView3d', JSON.stringify(view3d)); } catch (e) { } }
+
+function contentCenter() {
+  const pts = mapData.rooms.flatMap(r => r.points);
+  if (!pts.length) return { x: 900, y: 550 };
+  const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]);
+  return { x: (Math.min(...xs) + Math.max(...xs)) / 2, y: (Math.min(...ys) + Math.max(...ys)) / 2 };
+}
+
+function applyView3d() {
+  const canvasEl = document.getElementById('canvas');
+  const wrap = document.getElementById('canvasWrap');
+  canvasEl.querySelectorAll('.walls3d, .label3d').forEach(el => el.remove());
+  const active = MAP_MODE !== 'edit' && mode !== 'edit';
+  const angle = active ? view3d.angle : 0;
+  const is3d = active && view3d.on;
+  const tilt = is3d ? view3d.tilt : 0;
+  canvasEl.classList.toggle('view3d', is3d);
+  canvasEl.classList.toggle('rotated', !!(angle || tilt));
+  wrap.classList.toggle('view3d', is3d);
+  const c = contentCenter();
+  canvasEl.style.transformOrigin = `${c.x}px ${c.y}px`;
+  canvasEl.style.transform = (angle || tilt) ? `rotateX(${tilt}deg) rotateZ(${angle}deg)` : '';
+  const billboard = `rotateZ(${-angle}deg) rotateX(${-tilt}deg)`;
+  canvasEl.querySelectorAll('.map-icon, .map-furniture').forEach(el => {
+    el.style.transform = (angle || tilt) ? (is3d ? `translateZ(4px) ${billboard}` : `rotateZ(${-angle}deg)`) : '';
+  });
+  const lbl = document.getElementById('rotLabel');
+  if (lbl) lbl.textContent = `${Math.round(((angle % 360) + 360) % 360)}°`;
+  const btn = document.getElementById('view3dBtn');
+  if (btn) btn.classList.toggle('active', !!view3d.on);
+  const tiltBox = document.getElementById('tiltBox');
+  if (tiltBox) { tiltBox.style.display = view3d.on ? '' : 'none'; document.getElementById('tiltRange').value = view3d.tilt; }
+  if (!angle && !tilt) return;
+  if (is3d) {
+  const walls = document.createElement('div');
+  walls.className = 'walls3d';
+  const seen = new Set();
+  mapData.rooms.forEach(room => {
+    const n = room.points.length;
+    room.points.forEach((a, i) => {
+      const b = room.points[(i + 1) % n];
+      const key = [a, b].map(p => p.map(Math.round).join(',')).sort().join('|');
+      if (seen.has(key)) return;   // wspólna ściana dwóch pomieszczeń - rysujemy raz
+      seen.add(key);
+      const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      if (len < 1) return;
+      const w = document.createElement('div');
+      w.className = 'wall3d';
+      w.style.left = a[0] + 'px'; w.style.top = a[1] + 'px';
+      w.style.width = len + 'px'; w.style.height = WALL_HEIGHT + 'px';
+      w.style.transform = `rotateZ(${Math.atan2(b[1] - a[1], b[0] - a[0])}rad) rotateX(90deg)`;
+      walls.appendChild(w);
+    });
+  });
+  canvasEl.appendChild(walls);
+  }
+  mapData.rooms.forEach(room => {
+    if (!room.label) return;
+    const p = roomCentroid(room.points);
+    const el = document.createElement('div');
+    el.className = 'label3d';
+    const t = roomTempText(room);
+    el.innerHTML = `${escapeHtml(room.label)}${t ? `<div class="t">${escapeHtml(t)}</div>` : ''}`;
+    canvasEl.appendChild(el);
+    el.style.left = (p.x - el.offsetWidth / 2) + 'px';
+    el.style.top = (p.y - el.offsetHeight) + 'px';
+    el.style.transform = is3d ? `translateZ(${WALL_HEIGHT + 6}px) ${billboard}` : `rotateZ(${-angle}deg)`;
+  });
+}
+
+// Dopasowanie po obrocie: zmieść cały plan przy dowolnym kącie (przekątna) i wyśrodkuj.
+function fitRotatedView() {
+  const wrap = document.getElementById('canvasWrap');
+  const pts = mapData.rooms.flatMap(r => r.points);
+  if (!pts.length || !wrap) return;
+  const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]);
+  const w = Math.max(...xs) - Math.min(...xs), h = Math.max(...ys) - Math.min(...ys);
+  const diag = Math.hypot(w, h) + 40;
+  setZoom(Math.min(wrap.clientWidth / diag, wrap.clientHeight / (view3d.on ? diag * 0.75 : diag), 1.5));
+  const c = contentCenter();
+  wrap.scrollLeft = c.x * canvasZoom - wrap.clientWidth / 2;
+  wrap.scrollTop = c.y * canvasZoom - wrap.clientHeight / 2;
+}
+function changeView(update) {
+  update();
+  saveView3d();
+  applyView3d();
+  if (view3d.on || view3d.angle) fitRotatedView(); else fitZoomToContent();
+}
+
+function setupView3dControls() {
+  const btn = document.getElementById('view3dBtn');
+  if (!btn) return;
+  btn.addEventListener('click', () => changeView(() => { view3d.on = !view3d.on; }));
+  document.getElementById('rotLeftBtn').addEventListener('click', () => changeView(() => { view3d.angle -= 15; }));
+  document.getElementById('rotRightBtn').addEventListener('click', () => changeView(() => { view3d.angle += 15; }));
+  document.getElementById('rotResetBtn').addEventListener('click', () => changeView(() => { view3d = { on: false, angle: 0, tilt: 55 }; }));
+  if (view3d.on || view3d.angle) fitRotatedView();
+  document.getElementById('tiltRange').addEventListener('input', (e) => { view3d.tilt = parseInt(e.target.value); saveView3d(); applyView3d(); });
+  // Przeciąganie tła w trybie 3D: poziomo = obrót, pionowo = nachylenie.
+  const wrap = document.getElementById('canvasWrap');
+  const canvasEl = document.getElementById('canvas');
+  let drag = null;
+  wrap.addEventListener('pointerdown', (e) => {
+    if (!view3d.on || mode === 'edit' || e.button !== 0) return;
+    if (e.target.closest('.map-icon') || e.target.closest('polygon')) return;
+    drag = { id: e.pointerId, x: e.clientX, y: e.clientY, angle: view3d.angle, tilt: view3d.tilt, moved: false };
+  });
+  wrap.addEventListener('pointermove', (e) => {
+    if (!drag || drag.id !== e.pointerId) return;
+    if (pinchPointers.size > 1) { drag = null; canvasEl.classList.remove('rotating'); return; }
+    const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+    if (!drag.moved && Math.hypot(dx, dy) < 4) return;
+    drag.moved = true;
+    canvasEl.classList.add('rotating');
+    view3d.angle = drag.angle + dx * 0.4;
+    view3d.tilt = Math.max(0, Math.min(70, drag.tilt - dy * 0.3));
+    applyView3d();
+    e.preventDefault();
+  });
+  const end = (e) => {
+    if (!drag || drag.id !== e.pointerId) return;
+    if (drag.moved) saveView3d();
+    drag = null;
+    canvasEl.classList.remove('rotating');
+  };
+  wrap.addEventListener('pointerup', end);
+  wrap.addEventListener('pointercancel', end);
+}
+
+// ---- Import/eksport planu (Ustawienia -> Mapa) ----
+function setupImportExport() {
+  const importBtn = document.getElementById('importMapBtn');
+  if (!importBtn) return;
+  const fileInput = document.getElementById('importMapFile');
+  importBtn.addEventListener('click', () => fileInput.click());
+  fileInput.addEventListener('change', async () => {
+    const file = fileInput.files[0];
+    fileInput.value = '';
+    if (!file) return;
+    let data;
+    try { data = JSON.parse(await file.text()); } catch (e) { showMsg(false, 'To nie jest poprawny plik JSON'); return; }
+    const ok = data && Array.isArray(data.rooms) && data.rooms.every(r => r && Array.isArray(r.points)
+      && r.points.length >= 3 && r.points.every(p => Array.isArray(p) && p.length === 2 && p.every(Number.isFinite)));
+    if (!ok) { showMsg(false, 'Plik nie zawiera listy pomieszczeń (rooms z punktami [x, y])'); return; }
+    const keepIcons = mapData.icons.length && !Array.isArray(data.icons);
+    if (!confirm(`Zastąpić plan ${data.rooms.length} pomieszczeniami z pliku?` + (keepIcons ? ' Obecne ikony urządzeń zostaną.' : ''))) return;
+    const clean = (v) => String(v ?? '').slice(0, 80);
+    mapData.rooms = data.rooms.map(r => ({ id: clean(r.id) || nextId('room'), label: clean(r.label), color: /^#[0-9a-fA-F]{6}$/.test(r.color || '') ? r.color : '#4d8dfd',
+      points: r.points.map(p => [Math.round(p[0]), Math.round(p[1])]), ...(r.heating_circuit ? { heating_circuit: clean(r.heating_circuit) } : {}) }));
+    if (Array.isArray(data.icons)) mapData.icons = data.icons.filter(i => i && Number.isFinite(i.x) && Number.isFinite(i.y));
+    if (Array.isArray(data.furniture)) mapData.furniture = data.furniture.filter(f => f && Number.isFinite(f.x) && Number.isFinite(f.y));
+    clearSelection();
+    renderCanvas();
+    fitZoomToContent();
+    showMsg(true, 'Wczytano plan - sprawdź i kliknij "💾 Zapisz mapę".');
+  });
+  document.getElementById('exportMapBtn').addEventListener('click', () => {
+    const blob = new Blob([JSON.stringify({ rooms: mapData.rooms, icons: mapData.icons, furniture: mapData.furniture }, null, 2)], { type: 'application/json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'mapa_domu.json';
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  });
 }
 
 function appendResizeHandles(el, target, kind) {
@@ -1454,6 +1661,8 @@ async function loadHistoryChart() {
   await loadHeating();
   await loadMap();
   if (MAP_MODE === 'edit') setMode('edit');
+  setupView3dControls();
+  setupImportExport();
   await refreshStatuses();
   await refreshReadings();
   setInterval(refreshStatuses, 2000);
