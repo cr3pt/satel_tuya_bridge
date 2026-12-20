@@ -356,3 +356,39 @@ def test_mqtt_client_error_is_reported(fake_ebusd, tmp_path):
                 env_extra={"PATH": f"{bindir}:{os.environ['PATH']}"})
     assert proc.returncode == 0, proc.stderr
     assert "klient MQTT zgłasza problem (zbieranie z ebusd trwa dalej): Error: Connection refused" in proc.stderr
+
+
+def test_docker_container_restart_reenables_raw(fake_ebusd, tmp_path):
+    # Restart kontenera ebusd w trakcie zbierania: odczyt logu wznawiany,
+    # surowy ruch włączany ponownie, a na końcu wyłączany (raw x3).
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    counter = tmp_path / "logs_calls"
+    stub = bindir / "docker"
+    stub.write_text(
+        '#!/bin/sh\n'
+        'case "$1" in\n'
+        '  ps) echo "ebus john30/ebusd" ;;\n'
+        '  inspect) if [ "$2" = "-f" ]; then echo true; else [ "$4" = "ebus" ]; fi ;;\n'
+        f'  logs) n=$(cat {counter} 2>/dev/null || echo 0); n=$((n+1)); echo $n > {counter}\n'
+        '        if [ "$n" -eq 1 ]; then echo "[main notice] run 1"; sleep 8; exit 0; fi\n'
+        '        echo "[bus notice] <aa >1008b5 run $n"\n'
+        '        exec sleep 60 ;;\n'
+        'esac\n'
+    )
+    stub.chmod(0o755)
+    env = dict(os.environ, EBUSD_COLLECT_STATE_DIR=str(tmp_path), PATH=f"{bindir}:{os.environ['PATH']}")
+    out = tmp_path / "out"
+    proc = subprocess.run(["bash", str(SCRIPT), "-p", str(fake_ebusd), "-d", "16s", "-s", "0", "-o", str(out)],
+                          stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=90, env=env)
+    assert proc.returncode == 0, proc.stderr
+    assert FakeEbusd.commands.count("raw") == 3, FakeEbusd.commands
+    assert "przerwany (restart ebusd?)" in proc.stderr
+    assert "ponownie włączono surowy ruch" in proc.stderr
+    archive = next(out.glob("*.tar.gz"))
+    with tarfile.open(archive) as tar:
+        prefix = archive.name.removesuffix(".tar.gz")
+        log = tar.extractfile(f"{prefix}/ebusd.log").read().decode()
+        names = tar.getnames()
+    assert "run 1" in log and "run 2" in log
+    assert not any(n.endswith(".raw_toggled") for n in names)

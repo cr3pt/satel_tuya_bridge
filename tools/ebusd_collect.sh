@@ -366,6 +366,7 @@ finish() {
     log "Przywrócono poziom logu bus: $PREV_BUS_LEVEL"
   fi
 
+  rm -f "$OUT/.raw_toggled" "$OUT/.bus_level"
   summarize
   date '+%Y-%m-%dT%H:%M:%S%z' >"$OUT/ended_at.txt"
   COLLECT_LOG=""
@@ -407,6 +408,22 @@ if [[ -n "$ver" ]]; then
   fi
 fi
 
+# Po restarcie ebusd surowy ruch i poziom logu wracają do ustawień startowych,
+# więc to, co włączyliśmy (flagi w $OUT), trzeba włączyć ponownie.
+reapply_after_restart() {
+  local i
+  for i in $(seq 1 24); do
+    ebus_cmd state >/dev/null 2>&1 && break
+    sleep 5
+  done
+  printf '%s\t%s\t%s\n' "$(date '+%Y-%m-%dT%H:%M:%S%z')" "restart" "ebusd uruchomiony ponownie" >>"$OUT/signal.tsv"
+  if [[ -f "$OUT/.bus_level" ]]; then ebus_cmd log bus info >/dev/null 2>&1; fi
+  if [[ -f "$OUT/.raw_toggled" ]]; then
+    if [[ "$RAW_MODE" == "bytes" ]]; then ebus_cmd raw bytes >/dev/null 2>&1; else ebus_cmd raw >/dev/null 2>&1; fi
+    log "Po restarcie ebusd ponownie włączono surowy ruch ($RAW_MODE)"
+  fi
+}
+
 # --- źródło logu ------------------------------------------------------------
 if [[ -z "$LOGFILE$DOCKER_CONTAINER$JOURNAL_UNIT" && -r /var/log/ebusd.log ]]; then
   LOGFILE=/var/log/ebusd.log
@@ -414,7 +431,24 @@ fi
 LOG_OUT="$OUT/ebusd.log"
 if [[ -n "$DOCKER_CONTAINER" ]]; then
   have docker || die "brak polecenia docker"
-  docker logs -f --since "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" "$DOCKER_CONTAINER" >"$LOG_OUT" 2>&1 &
+  # "docker logs -f" kończy się przy restarcie kontenera - wtedy wznawiamy
+  # odczyt i ponownie włączamy surowy ruch (restart ebusd go wyłącza).
+  : >"$LOG_OUT"
+  (
+    trap 'kill "$follower" 2>/dev/null; exit 0' INT TERM
+    since="$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
+    while :; do
+      docker logs -f --since "$since" "$DOCKER_CONTAINER" >>"$LOG_OUT" 2>&1 &
+      follower=$!
+      wait "$follower"
+      since="$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
+      log "Log z kontenera $DOCKER_CONTAINER przerwany (restart ebusd?) - wznawiam"
+      until [[ "$(docker inspect -f '{{.State.Running}}' "$DOCKER_CONTAINER" 2>/dev/null)" == "true" ]]; do
+        sleep 5 & follower=$!; wait "$follower"
+      done
+      reapply_after_restart
+    done
+  ) &
   PIDS+=($!)
   log "Log z kontenera $DOCKER_CONTAINER"
 elif [[ -n "$JOURNAL_UNIT" ]]; then
@@ -432,9 +466,10 @@ else
 fi
 
 # --- poziom logu i surowy ruch ---------------------------------------------
+
 PREV_BUS_LEVEL="$(sed -n 's/^bus: *\([a-z]*\).*/\1/p' "$OUT/log_levels.txt" | head -n1)"
 if [[ -n "$PREV_BUS_LEVEL" && "$PREV_BUS_LEVEL" != "info" && "$PREV_BUS_LEVEL" != "debug" ]]; then
-  ebus_cmd log bus info >/dev/null 2>&1 && log "Poziom logu bus: info (było $PREV_BUS_LEVEL)"
+  ebus_cmd log bus info >/dev/null 2>&1 && touch "$OUT/.bus_level" && log "Poziom logu bus: info (było $PREV_BUS_LEVEL)"
 else
   PREV_BUS_LEVEL=""
 fi
@@ -452,6 +487,7 @@ if [[ "$RAW_MODE" != "off" ]]; then
     if [[ "$RAW_MODE" == "bytes" ]]; then resp="$(ebus_cmd raw bytes 2>&1)"; else resp="$(ebus_cmd raw 2>&1)"; fi
     if [[ $? -eq 0 && "$resp" != ERR* ]]; then
       RAW_TOGGLED=1
+      touch "$OUT/.raw_toggled"
       log "Włączono logowanie surowego ruchu ($RAW_MODE)"
     else
       log "Uwaga: nie udało się włączyć surowego ruchu: $resp"
@@ -495,11 +531,27 @@ fi
 (
   trap 'kill "$sleeper" 2>/dev/null; exit 0' INT TERM
   last="ok"
+  raw_prev=-1
+  reapplied=0
   while sleep "$SIGNAL_CHECK_S" & sleeper=$!; wait "$sleeper"; do
     st="$(ebus_cmd state 2>&1)"
     if [[ $? -ne 0 || -z "$st" ]]; then cur="noconn"
     elif [[ "$st" == *"no signal"* || "$st" == ERR* ]]; then cur="nosignal"
     else cur="ok"; fi
+    # Bez Dockera restart ebusd poznajemy po tym, że surowe linie przestały
+    # przybywać przy działającej magistrali (z Dockerem pilnuje tego odczyt logu).
+    if [[ -z "$DOCKER_CONTAINER" && -f "$OUT/.raw_toggled" && "$cur" == "ok" ]]; then
+      raw_now="$(grep -Ec '[<>][0-9a-fA-F]{2}' "$LOG_OUT" 2>/dev/null)"
+      # Tylko gdy surowe linie już płynęły, i najwyżej raz do czasu, aż znów
+      # zaczną przybywać ("raw" przełącza stan - drugie wysłanie by go wyłączyło).
+      if [[ "$raw_prev" -gt 0 && "$raw_now" -eq "$raw_prev" && "$reapplied" -eq 0 ]]; then
+        reapply_after_restart
+        reapplied=1
+      elif [[ "$raw_now" -gt "$raw_prev" ]]; then
+        reapplied=0
+      fi
+      raw_prev="$(grep -Ec '[<>][0-9a-fA-F]{2}' "$LOG_OUT" 2>/dev/null)"
+    fi
     if [[ "$cur" != "$last" ]]; then
       printf '%s\t%s\t%s\n' "$(date '+%Y-%m-%dT%H:%M:%S%z')" "$cur" "$st" >>"$OUT/signal.tsv"
       case "$cur" in
