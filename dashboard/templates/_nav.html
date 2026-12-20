@@ -1,17 +1,27 @@
 {#- Copyright (c) 2026 cr3pt. BSD-3-Clause with Commons Clause (no selling). See LICENSE. SPDX-License-Identifier: BSD-3-Clause AND LicenseRef-Commons-Clause -#}
+{%- set p = request.path -%}
+{%- set in_settings = (p.startswith('/plugins') or p in ['/automations', '/flows', '/system'] or p.startswith('/settings')) -%}
 <div class="nav">
-  {% if request.path != '/' %}<a href="/">&larr; Wróć do panelu</a> &nbsp;·&nbsp; {% endif %}
-  <a href="/plugins" class="nav-btn {{ 'active' if request.path.startswith('/plugins') else '' }}"><span class="nav-icon">🧩</span>Wtyczki</a>
-  <a href="/automations" class="nav-btn {{ 'active' if request.path == '/automations' else '' }}"><span class="nav-icon">🎬</span>Automatyzacje</a>
-  <a href="/flows" class="nav-btn {{ 'active' if request.path == '/flows' else '' }}"><span class="nav-icon">🔀</span>Flow</a>
-  <a href="/map" class="nav-btn {{ 'active' if request.path == '/map' else '' }}"><span class="nav-icon">🏠</span>Mapa</a>
-  <a href="/system" class="nav-btn {{ 'active' if request.path == '/system' else '' }}"><span class="nav-icon">⚙</span>Ogólne</a>
-  {% for item in nav_plugins | default([]) %}
-  <a href="{{ item.url }}" class="nav-btn {{ 'active' if request.path == item.url else '' }}"><span class="nav-icon">{{ item.icon }}</span>{{ item.label }}</a>
-  {% endfor %}
+  <a href="/" class="nav-btn {{ 'active' if p in ['/', '/map'] else '' }}"><span class="nav-icon">🗺</span>Mapa</a>
+  <a href="/alarm" class="nav-btn {{ 'active' if p == '/alarm' else '' }}"><span class="nav-icon">🔒</span>Alarm</a>
+  <a href="/energy" class="nav-btn {{ 'active' if p == '/energy' else '' }}"><span class="nav-icon">⚡</span>Energia</a>
+  <a href="/heating" class="nav-btn {{ 'active' if p == '/heating' else '' }}"><span class="nav-icon">🔥</span>Ogrzewanie</a>
+  <a href="/plugins" class="nav-btn {{ 'active' if in_settings else '' }}"><span class="nav-icon">⚙</span>Ustawienia</a>
   &nbsp;·&nbsp;
   <a id="authNavLink" href="/login"></a>
 </div>
+{% if in_settings %}
+<div class="nav subnav">
+  <a href="/plugins" class="nav-btn {{ 'active' if p == '/plugins' or (p.startswith('/plugins/') and p != '/plugins/energy_cost') else '' }}"><span class="nav-icon">🧩</span>Wtyczki</a>
+  <a href="/automations" class="nav-btn {{ 'active' if p == '/automations' else '' }}"><span class="nav-icon">🎬</span>Automatyzacje</a>
+  <a href="/flows" class="nav-btn {{ 'active' if p == '/flows' else '' }}"><span class="nav-icon">🔀</span>Flow</a>
+  <a href="/settings/map" class="nav-btn {{ 'active' if p == '/settings/map' else '' }}"><span class="nav-icon">🏠</span>Mapa</a>
+  <a href="/system" class="nav-btn {{ 'active' if p == '/system' else '' }}"><span class="nav-icon">⚙</span>Ogólne</a>
+  {% for item in nav_plugins | default([]) %}
+  <a href="{{ item.url }}" class="nav-btn {{ 'active' if p == item.url else '' }}"><span class="nav-icon">{{ item.icon }}</span>{{ item.label }}</a>
+  {% endfor %}
+</div>
+{% endif %}
 <style>
   .nav { margin-bottom: 18px; display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
   .nav a { color: var(--accent); text-decoration: none; font-size: 14px; }
@@ -23,6 +33,8 @@
   .nav-btn:hover { background: var(--border); }
   .nav-btn.active { color: var(--text); font-weight: 600; border-color: var(--accent); }
   .nav-icon { font-size: 17px; line-height: 1; }
+  .nav.subnav { margin-top: -8px; padding: 8px 10px; background: rgba(77,141,253,.06); border: 1px solid var(--border); border-radius: 10px; }
+  .nav.subnav a.nav-btn { padding: 6px 12px; font-size: 14px; }
 
   .hint-toggle {
     background: none; border: none; padding: 0; margin: 0; cursor: pointer;
@@ -70,4 +82,4 @@ document.addEventListener('DOMContentLoaded', function () {
   });
 });
 </script>
-{% if request.path == '/' %}<script src="/static/dynamic_charts.js" data-scope="dashboard"></script>{% elif request.path.startswith('/plugins/energy_cost') %}<script src="/static/dynamic_charts.js" data-scope="energy_cost"></script>{% endif %}
+{% if request.path in ['/', '/map'] %}<script src="/static/dynamic_charts.js" data-scope="dashboard"></script>{% elif request.path == '/energy' %}<script src="/static/dynamic_charts.js" data-scope="energy_cost"></script>{% endif %}

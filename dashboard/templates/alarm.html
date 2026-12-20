@@ -4,7 +4,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Panel Satel-Tuya-eBUS</title>
+<title>Alarm - Panel Satel-Tuya-eBUS</title>
 <link rel="icon" type="image/svg+xml" href="/static/logo.svg">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.5.1/chart.umd.min.js"></script>
 <style>
@@ -134,8 +134,8 @@
 </style>
 </head>
 <body>
-<h1><img src="/static/logo.svg" alt="" width="28" height="28" style="vertical-align:middle;margin-right:8px;border-radius:6px;">Panel Satel-Tuya-eBUS</h1>
 {% include "_nav.html" %}
+<h1><img src="/static/logo.svg" alt="" width="28" height="28" style="vertical-align:middle;margin-right:8px;border-radius:6px;">🔒 Alarm</h1>
 
 <div id="alertsBanner" class="alerts-banner"></div>
 
@@ -143,20 +143,6 @@
   <h2>Sterowanie alarmem 🔒</h2>
   <div id="partitionControls" class="partition-controls"></div>
   <div id="armMessage" style="font-size: 13px; margin-top: 10px; display: none;"></div>
-</div>
-
-<div class="card" data-collapse-key="statusHealth">
-  <div class="card-header"><h2>Zdrowie połączeń</h2><span class="chevron">▾</span></div>
-  <div class="card-body">
-    <div id="statusHealth" class="status-grid"></div>
-  </div>
-</div>
-
-<div class="card" data-collapse-key="statusTuya">
-  <div class="card-header"><h2>Urządzenia Tuya</h2><span class="chevron">▾</span></div>
-  <div class="card-body">
-    <div id="statusTuya" class="status-grid"></div>
-  </div>
 </div>
 
 <div class="card" data-collapse-key="statusSatelInputs">
@@ -181,53 +167,7 @@
   </div>
 </div>
 
-<div class="card" data-collapse-key="statusBoiler">
-  <div class="card-header"><h2>Kocioł Wolf</h2><span class="chevron">▾</span></div>
-  <div class="card-body">
-    <div id="statusBoiler" class="status-grid"></div>
-  </div>
-</div>
-
-<div class="card" data-collapse-key="statusHomewhiz">
-  <div class="card-header"><h2>Zmywarki/AGD HomeWhiz</h2><span class="chevron">▾</span></div>
-  <div class="card-body">
-    <div id="statusHomewhiz" class="status-grid"></div>
-  </div>
-</div>
-
-<div class="card" data-collapse-key="statusLgThinq">
-  <div class="card-header"><h2>Pralki/AGD LG ThinQ</h2><span class="chevron">▾</span></div>
-  <div class="card-body">
-    <div id="statusLgThinq" class="status-grid"></div>
-  </div>
-</div>
-
-<div class="card" data-collapse-key="statusIqua">
-  <div class="card-header"><h2>Zmiękczacze wody iQua</h2><span class="chevron">▾</span></div>
-  <div class="card-body">
-    <div id="statusIqua" class="status-grid"></div>
-  </div>
-</div>
-
-<div class="card" data-collapse-key="statusSmartthings">
-  <div class="card-header"><h2>SmartThings</h2><span class="chevron">▾</span></div>
-  <div class="card-body">
-    <div id="statusSmartthings" class="status-grid"></div>
-  </div>
-</div>
-
 <div class="controls">
-  <div class="sensor-multiselect">
-    <button type="button" id="sensorMultiToggle" class="secondary">Czujniki (<span id="sensorSelectedCount">0</span>) ▾</button>
-    <div id="sensorMultiPanel" class="sensor-multi-panel" style="display:none;">
-      <input type="text" id="sensorFilterInput" placeholder="Szukaj czujnika...">
-      <div class="sensor-panel-actions">
-        <button type="button" id="sensorSelectAllBtn">Zaznacz wszystkie</button>
-        <button type="button" id="sensorClearAllBtn">Odznacz wszystkie</button>
-      </div>
-      <div id="sensorCheckboxList" class="sensor-checkbox-list"></div>
-    </div>
-  </div>
   <label>Zakres:
     <select id="rangeSelect">
       <option value="1">1 godzina</option>
@@ -253,8 +193,15 @@
 </div>
 
 <div class="card">
-  <h2>Historia wartości</h2>
-  <canvas id="historyChart"></canvas>
+  <h2>Aktywność alarmowa</h2>
+  <div style="color: var(--muted); font-size: 12.5px; margin-bottom: 8px;">Liczba alarmów (reguły) i zdarzeń w kolejnych przedziałach wybranego zakresu.</div>
+  <canvas id="activityChart"></canvas>
+</div>
+
+<div class="card">
+  <h2>Naruszenia czujek</h2>
+  <div style="color: var(--muted); font-size: 12.5px; margin-bottom: 8px;">Czujki aktualnie naruszone i wyjścia aktualnie włączone.</div>
+  <div id="alarmSummary" class="status-grid"></div>
 </div>
 
 <div class="card">
@@ -318,113 +265,6 @@ function fmtTime(ts) {
   return new Date(ts * 1000).toLocaleString('pl-PL');
 }
 
-function topicCircuit(topic) {
-  const parts = (topic || '').split('/').filter(Boolean);
-  return parts.length >= 2 ? parts[1] : 'inne';
-}
-
-let sensorNames = [];       
-let sensorMeta = {};        
-let selectedSensors = new Set();
-
-async function loadSensors() {
-  
-  
-  const [names, configured] = await Promise.all([
-    fetch('/api/sensors').then(r => r.json()),
-    fetch('/api/config/sensors').then(r => r.ok ? r.json() : []),
-  ]);
-  const byName = Object.fromEntries(configured.map(s => [s.name, s]));
-  sensorNames = names;
-  sensorMeta = {};
-  names.forEach(name => {
-    const cfg = byName[name];
-    sensorMeta[name] = { label: (cfg && cfg.label) || name, mqtt_topic: cfg ? cfg.mqtt_topic : '' };
-  });
-  
-  
-  if (names.length && selectedSensors.size === 0) selectedSensors.add(names[0]);
-  renderSensorChecklist();
-  updateSensorToggleLabel();
-}
-
-function updateSensorToggleLabel() {
-  document.getElementById('sensorSelectedCount').textContent = selectedSensors.size;
-}
-
-function renderSensorChecklist() {
-  const filterText = document.getElementById('sensorFilterInput').value.trim().toLowerCase();
-  const groups = new Map();
-  sensorNames
-    .filter(name => !filterText
-      || name.toLowerCase().includes(filterText)
-      || sensorMeta[name].label.toLowerCase().includes(filterText))
-    .forEach(name => {
-      const circuit = topicCircuit(sensorMeta[name].mqtt_topic);
-      if (!groups.has(circuit)) groups.set(circuit, []);
-      groups.get(circuit).push(name);
-    });
-
-  const list = document.getElementById('sensorCheckboxList');
-  list.innerHTML = '';
-  if (groups.size === 0) {
-    list.innerHTML = '<div style="color: var(--muted); font-size: 12.5px; padding: 4px;">Brak wyników</div>';
-    return;
-  }
-  groups.forEach((names, circuit) => {
-    const header = document.createElement('div');
-    header.className = 'sensor-group-header';
-    header.textContent = circuit;
-    list.appendChild(header);
-    names.forEach(name => {
-      const row = document.createElement('label');
-      row.className = 'sensor-check-row';
-      const checkbox = document.createElement('input');
-      checkbox.type = 'checkbox';
-      checkbox.value = name;
-      checkbox.checked = selectedSensors.has(name);
-      checkbox.addEventListener('change', () => {
-        if (checkbox.checked) selectedSensors.add(name); else selectedSensors.delete(name);
-        updateSensorToggleLabel();
-        loadHistory();
-      });
-      row.appendChild(checkbox);
-      row.appendChild(document.createTextNode(sensorMeta[name].label));
-      list.appendChild(row);
-    });
-  });
-}
-
-document.getElementById('sensorFilterInput').addEventListener('input', renderSensorChecklist);
-
-document.getElementById('sensorSelectAllBtn').addEventListener('click', () => {
-  sensorNames.forEach(name => selectedSensors.add(name));
-  renderSensorChecklist();
-  updateSensorToggleLabel();
-  loadHistory();
-});
-
-document.getElementById('sensorClearAllBtn').addEventListener('click', () => {
-  selectedSensors.clear();
-  renderSensorChecklist();
-  updateSensorToggleLabel();
-  loadHistory();
-});
-
-document.getElementById('sensorMultiToggle').addEventListener('click', (e) => {
-  e.stopPropagation();
-  const panel = document.getElementById('sensorMultiPanel');
-  panel.style.display = panel.style.display === 'none' ? '' : 'none';
-});
-
-document.addEventListener('click', (e) => {
-  const panel = document.getElementById('sensorMultiPanel');
-  const toggle = document.getElementById('sensorMultiToggle');
-  if (panel.style.display !== 'none' && !panel.contains(e.target) && e.target !== toggle) {
-    panel.style.display = 'none';
-  }
-});
-
 async function loadActiveAlerts() {
   const alerts = await (await fetch('/api/alerts/active')).json();
   const banner = document.getElementById('alertsBanner');
@@ -447,42 +287,34 @@ async function closeAlerts(ids) {
   await loadActiveAlerts();
 }
 
-const SENSOR_CHART_COLORS = ['#4d8dfd', '#3dd68c', '#e5484d', '#f2b93d', '#c792ea', '#5ecbe0', '#ff9f68', '#8b93a1'];
-
-async function loadHistory() {
-  const hours = document.getElementById('rangeSelect').value;
-  const names = Array.from(selectedSensors);
-  if (names.length === 0) {
-    if (chart) { chart.destroy(); chart = null; }
-    return;
-  }
-
-  
-  const datasets = await Promise.all(names.map(async (name, i) => {
-    const data = await (await fetch(`/api/history?sensor=${encodeURIComponent(name)}&hours=${hours}`)).json();
-    const color = SENSOR_CHART_COLORS[i % SENSOR_CHART_COLORS.length];
-    return {
-      label: sensorMeta[name] ? sensorMeta[name].label : name,
-      data: data.map(d => ({ x: d.t * 1000, y: d.v })),
-      borderColor: color, backgroundColor: color + '1a',
-      pointRadius: 0, tension: 0.2, fill: false,
-    };
-  }));
-
+async function loadActivityChart() {
+  const hours = parseFloat(document.getElementById('rangeSelect').value);
+  const [alerts, events] = await Promise.all([
+    fetch(`/api/alerts/history?hours=${hours}&limit=1000`).then(r => r.json()),
+    fetch(`/api/events?hours=${hours}&limit=2000`).then(r => r.json()),
+  ]);
+  const buckets = hours <= 6 ? 12 : hours <= 24 ? 24 : hours <= 168 ? 28 : 30;
+  const end = Date.now() / 1000, start = end - hours * 3600, size = (end - start) / buckets;
+  const alertCounts = new Array(buckets).fill(0), eventCounts = new Array(buckets).fill(0);
+  const idx = ts => Math.min(buckets - 1, Math.max(0, Math.floor((ts - start) / size)));
+  alerts.forEach(a => { if (a.started_ts >= start) alertCounts[idx(a.started_ts)]++; });
+  events.forEach(e => { if (e.ts >= start) eventCounts[idx(e.ts)]++; });
+  const labels = Array.from({ length: buckets }, (_, i) => {
+    const d = new Date((start + i * size) * 1000);
+    return hours <= 24 ? d.toLocaleTimeString('pl-PL', { hour: '2-digit', minute: '2-digit' }) : d.toLocaleDateString('pl-PL');
+  });
   if (chart) chart.destroy();
-  chart = new Chart(document.getElementById('historyChart'), {
-    type: 'line',
-    data: { datasets },
+  chart = new Chart(document.getElementById('activityChart'), {
+    type: 'bar',
+    data: { labels, datasets: [
+      { label: 'Alarmy', data: alertCounts, backgroundColor: '#e5484d' },
+      { label: 'Zdarzenia', data: eventCounts, backgroundColor: '#4d8dfd' },
+    ] },
     options: {
-      responsive: true,
-      parsing: false,
+      responsive: true, animation: false,
       scales: {
-        x: {
-          type: 'linear',
-          ticks: { color: '#8b93a1', maxTicksLimit: 8, callback: (v) => fmtTime(v / 1000) },
-          grid: { color: '#2c3038' },
-        },
-        y: { ticks: { color: '#8b93a1' }, grid: { color: '#2c3038' } },
+        x: { stacked: false, ticks: { color: '#8b93a1', maxTicksLimit: 12 }, grid: { color: '#2c3038' } },
+        y: { beginAtZero: true, ticks: { color: '#8b93a1', precision: 0 }, grid: { color: '#2c3038' } },
       },
       plugins: { legend: { labels: { color: '#e6e8eb' } } },
     },
@@ -685,26 +517,23 @@ async function pollTuyaCommand(commandId, btn, originalText, attempt = 0) {
 }
 
 async function loadStatuses() {
-  const [health, tuya, inputs, outputs, boiler, homewhiz, lgThinq, iqua, smartthings] = await Promise.all([
-    fetch('/api/status?category=system_health').then(r => r.json()),
-    fetch('/api/status?category=tuya').then(r => r.json()),
+  const [inputs, outputs] = await Promise.all([
     fetch('/api/status?category=satel_input').then(r => r.json()),
     fetch('/api/status?category=satel_output').then(r => r.json()),
-    fetch('/api/status?category=boiler').then(r => r.json()),
-    fetch('/api/status?category=homewhiz').then(r => r.json()),
-    fetch('/api/status?category=lg_thinq').then(r => r.json()),
-    fetch('/api/status?category=iqua').then(r => r.json()),
-    fetch('/api/status?category=smartthings').then(r => r.json()),
   ]);
-  renderStatusGrid('statusHealth', health);
-  renderStatusGrid('statusTuya', tuya);
   renderStatusGrid('statusSatelInputs', inputs);
   renderStatusGrid('statusSatelOutputs', outputs);
-  renderStatusGrid('statusBoiler', boiler);
-  renderStatusGrid('statusHomewhiz', homewhiz);
-  renderStatusGrid('statusLgThinq', lgThinq);
-  renderStatusGrid('statusIqua', iqua);
-  renderStatusGrid('statusSmartthings', smartthings);
+  const active = inputs.filter(s => String(s.value).toLowerCase() === 'naruszone')
+    .concat(outputs.filter(s => String(s.value).toLowerCase().startsWith('włącz')));
+  if (active.length === 0) {
+    const el = document.getElementById('alarmSummary');
+    if (el.dataset.empty !== '1') {
+      el.innerHTML = '<div style="color: var(--ok); font-size: 13px;">✅ Brak naruszonych czujek i włączonych wyjść.</div>';
+      el.dataset.empty = '1';
+    }
+  } else {
+    renderStatusGrid('alarmSummary', active);
+  }
 }
 
 async function loadPartitionControls() {
@@ -903,7 +732,7 @@ async function refreshAll() {
   await loadPartitionControls();
   await loadVirtualInputs();
   await loadActiveAlerts();
-  await loadHistory();
+  await loadActivityChart();
   if (eventsVisible) await loadEvents();
   await loadAlertsHistory();
 }
@@ -914,7 +743,6 @@ document.getElementById('eventTypeSelect').addEventListener('change', () => { if
 (async () => {
   initCollapsibleCards();
   await refreshAuthNav();
-  await loadSensors();
   await loadSatelFieldTypes();
   await refreshAll();
   setInterval(refreshAll, 30000);  

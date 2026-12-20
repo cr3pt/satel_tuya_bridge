@@ -23,6 +23,7 @@
   h3 { font-size: 14px; font-weight: 600; margin: 14px 0 6px; }
   .hint { color: var(--muted); font-size: 13px; margin-bottom: 16px; line-height: 1.5; }
   .section-hint { color: var(--muted); font-size: 13px; margin: 4px 0 14px; line-height: 1.5; }
+  [hidden] { display: none !important; }
   .section { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 18px; margin-bottom: 18px; overflow-x: auto; }
   input[type=text], input[type=number], select, textarea {
     background: #262a32; color: var(--text); border: 1px solid var(--border);
@@ -70,15 +71,19 @@
 <body>
 {% include "_nav.html" %}
 
-<h1><img src="/static/logo.svg" alt="" width="28" height="28" style="vertical-align:middle;margin-right:8px;border-radius:6px;">💰 Koszty energii</h1>
-<div class="hint">
+<h1><img src="/static/logo.svg" alt="" width="28" height="28" style="vertical-align:middle;margin-right:8px;border-radius:6px;">{% if energy_view == 'results' %}⚡ Energia{% else %}💰 Koszty energii - ustawienia{% endif %}</h1>
+{% if energy_view == 'results' %}<div class="hint">
+  Zużycie i koszt energii elektrycznej liczone z liczników skonfigurowanych w
+  <a href="/plugins/energy_cost">⚙ Ustawienia -&gt; Koszty</a> (liczniki, taryfy, ceny, START LICZNIKA).
+</div>{% endif %}
+<div class="hint"{{ ' hidden' if energy_view == 'results' else '' }}>
   Koszt prądu wg taryfy (<strong>G11, G12, G12w, G13</strong> lub własnej) liczony z historii
   <strong>narastającego licznika kWh</strong> - dowolnego czujnika zapisywanego w historii. Zużycie jest dzielone na strefy
   wg czasu lokalnego, weekendów i polskich świąt. Godziny stref <strong>różnią się między operatorami</strong> -
   sprawdź je w podglądzie niżej i porównaj z taryfą swojego operatora.
 </div>
 
-<div class="section">
+<div class="section"{{ ' hidden' if energy_view == 'settings' else '' }}>
   <h2>Wynik</h2>
   <div class="row">
     <div><label>Licznik</label><select id="reportMeter"></select></div>
@@ -150,7 +155,7 @@
   </div>
 </div>
 
-<div class="section">
+<div class="section"{{ ' hidden' if energy_view == 'settings' else '' }}>
   <h2>Okresy rozliczeniowe (miesięczne)</h2>
   <div class="section-hint">Koszt w każdym miesiącu kalendarzowym (od 1. dnia do końca miesiąca, bieżący - do teraz) dla licznika wybranego wyżej.
     Opłaty stałe liczone za pełny miesiąc (1 m-c), w niepełnym - proporcjonalnie do dni. Kliknij miesiąc, żeby zobaczyć szczegóły i składniki opłat.</div>
@@ -166,7 +171,7 @@
   </table>
 </div>
 
-<div class="section">
+<div class="section"{{ ' hidden' if energy_view == 'settings' else '' }}>
   <h2>Cykle zużycia (dni / tygodnie / miesiące)</h2>
   <div class="section-hint">Zużycie i koszt energii (netto × VAT, bez opłat stałych) w kolejnych dobach, tygodniach (pn-nd) i miesiącach kalendarzowych dla licznika wybranego wyżej.
     Wyniki są zapisywane w bazie, więc zamknięte okresy nie są liczone ponownie - można je szybko porównać. „Odczyt z” = ostatni odczyt licznika w danym okresie.</div>
@@ -184,7 +189,7 @@
   </table>
 </div>
 
-<div class="section">
+<div class="section"{{ ' hidden' if energy_view == 'results' else '' }}>
   <h2>Czyszczenie odczytów prądu</h2>
   <div class="section-hint">Usuwa wszystkie zapisane odczyty liczników energii z bazy (konfiguracja liczników i taryf zostaje). Kolejne wartości zapiszą się z następnych wiadomości MQTT. Tego nie da się cofnąć.</div>
   <div class="row">
@@ -204,7 +209,7 @@
   <div id="startMsg" class="msg-box"></div>
 </div>
 
-<div class="section">
+<div class="section"{{ ' hidden' if energy_view == 'results' else '' }}>
   <h2>Podgląd stref</h2>
   <div class="section-hint">Sprawdź, czy godziny zgadzają się z taryfą Twojego operatora (Tauron, PGE, Energa, Enea, E.ON).</div>
   <div class="row">
@@ -215,7 +220,7 @@
   <div id="schedOut" class="sched"></div>
 </div>
 
-<div class="section">
+<div class="section"{{ ' hidden' if energy_view == 'results' else '' }}>
   <h2>Konfiguracja</h2>
   <div class="section-hint">Zapis wymaga zalogowania. Ceny podaj <strong>netto</strong> (z faktury lub cennika sprzedawcy i operatora).
     Rozbicie "energia" + "dystrybucja" jest opcjonalne - wystarczy jedna łączna cena.</div>

@@ -440,6 +440,20 @@ class HistoryStore:
             ).fetchone()
         return {"t": row[0], "v": row[1]} if row else None
 
+    def get_latest_readings(self, sensors=None) -> dict[str, dict]:
+        """Ostatni odczyt każdego czujnika (z `readings`): {nazwa: {"t", "v"}}.
+        sensors=None - wszystkie znane czujniki. Czujniki bez odczytów pomijamy."""
+        names = list(sensors) if sensors is not None else self.get_sensors()
+        result: dict[str, dict] = {}
+        with self._lock:
+            for name in names:
+                row = self._conn.execute(
+                    "SELECT ts, value FROM readings WHERE sensor = ? ORDER BY ts DESC LIMIT 1", (name,),
+                ).fetchone()
+                if row:
+                    result[name] = {"t": row[0], "v": row[1]}
+        return result
+
     def get_sensors(self) -> list[str]:
         with self._lock:
             rows = self._conn.execute("SELECT DISTINCT sensor FROM readings ORDER BY sensor").fetchall()

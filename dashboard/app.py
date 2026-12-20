@@ -33,6 +33,8 @@ from bridge.satel_client import discover_active_zones_and_outputs
 from bridge.tuya_local import (
     scan_network as scan_tuya_network, fetch_cloud_devices as fetch_tuya_cloud_devices, _dp_label,
 )
+from bridge.ebus_control import SAFE_CONTROLS
+from dashboard.heating_config import DEFAULT_HEATING, validate_heating
 from dashboard.auth import AuthGuard, require_auth, SESSION_COOKIE_NAME, SESSION_TTL_SECONDS
 from dashboard.setup import (
     build_config_dict, validate, build_automations_dict, validate_automations,
@@ -303,7 +305,23 @@ def _parse_range() -> tuple[float, float]:
 
 @app.route("/")
 async def index():
-    return await render_template("index.html")
+    # Strona startowa = zakładka Mapa (podgląd na żywo + sterowanie).
+    return await render_template("map.html", map_mode="live")
+
+
+@app.route("/alarm")
+async def alarm_page():
+    return await render_template("alarm.html")
+
+
+@app.route("/heating")
+async def heating_page():
+    return await render_template("heating.html")
+
+
+@app.route("/settings")
+async def settings_page():
+    return redirect(url_for("plugins_page"))
 
 
 @app.route("/login")
@@ -1020,7 +1038,34 @@ async def api_config_flows_post():
 
 @app.route("/map")
 async def home_map_page():
-    return await render_template("map.html")
+    return await render_template("map.html", map_mode="live")
+
+
+@app.route("/settings/map")
+async def home_map_settings_page():
+    return await render_template("map.html", map_mode="edit")
+
+
+def _known_control_ids() -> list[str]:
+    return list(SAFE_CONTROLS)
+
+
+@app.route("/api/config/heating", methods=["GET"])
+async def api_config_heating_get():
+    saved = config_store.get("heating", None)
+    cleaned, _err = validate_heating(saved, _known_control_ids())
+    return jsonify(cleaned if cleaned is not None else DEFAULT_HEATING)
+
+
+@app.route("/api/config/heating", methods=["POST"])
+@require_auth()
+async def api_config_heating_post():
+    payload = await request.get_json(silent=True)
+    cleaned, err = validate_heating(payload, _known_control_ids())
+    if err:
+        return jsonify({"error": err}), 400
+    config_store.set("heating", cleaned)
+    return jsonify({"message": "Zapisano obwody grzewcze", "heating": cleaned})
 
 
 @app.route("/api/config/home_map", methods=["GET"])
@@ -1125,6 +1170,15 @@ async def api_flow_run(flow_id):
 @app.route("/api/sensors")
 async def api_sensors():
     return jsonify(history.get_sensors())
+
+
+@app.route("/api/sensors/latest")
+async def api_sensors_latest():
+    names = request.args.get("names")
+    wanted = [n for n in names.split(",") if n] if names else None
+    if wanted is not None and len(wanted) > 500:
+        return jsonify({"error": "Za dużo czujników w jednym zapytaniu (maks. 500)"}), 400
+    return jsonify(history.get_latest_readings(wanted))
 
 
 @app.route("/api/history")

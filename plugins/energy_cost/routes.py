@@ -69,7 +69,13 @@ def register(app: Quart, *, require_auth, get_auth_guard, get_config_store, get_
 
     @app.route("/plugins/energy_cost")
     async def energy_cost_plugin_page():
-        return await render_template("energy_cost/index.html")
+        # Ustawienia -> Koszty: konfiguracja liczników/taryf i czyszczenie odczytów.
+        return await render_template("energy_cost/index.html", energy_view="settings")
+
+    @app.route("/energy")
+    async def energy_page():
+        # Zakładka Energia: zużycie, koszty i wykresy (bez konfiguracji).
+        return await render_template("energy_cost/index.html", energy_view="results")
 
     @app.route("/api/plugins/energy_cost/config", methods=["GET"])
     async def api_plugin_energy_cost_config_get():

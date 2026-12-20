@@ -1,0 +1,455 @@
+{#- Copyright (c) 2026 cr3pt. BSD-3-Clause with Commons Clause (no selling). See LICENSE. SPDX-License-Identifier: BSD-3-Clause AND LicenseRef-Commons-Clause -#}
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Ogrzewanie - Panel Satel-Tuya-eBUS</title>
+<link rel="icon" type="image/svg+xml" href="/static/logo.svg">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.5.1/chart.umd.min.js"></script>
+<style>
+  :root {
+    --bg: #14161a; --card: #1d2026; --border: #2c3038;
+    --text: #e6e8eb; --muted: #8b93a1; --accent: #4d8dfd;
+    --danger: #e5484d; --ok: #3dd68c; --warm: #f2b93d;
+  }
+  * { box-sizing: border-box; }
+  body {
+    background: var(--bg); color: var(--text); margin: 0;
+    font-family: -apple-system, "Segoe UI", Roboto, sans-serif;
+    padding: 20px; width: 95%; margin-left: auto; margin-right: auto;
+  }
+  h1 { font-size: 20px; font-weight: 500; margin: 0 0 4px; }
+  h2 { font-size: 16px; font-weight: 600; margin: 0 0 10px; }
+  h3 { font-size: 14px; font-weight: 600; margin: 16px 0 8px; color: var(--muted); }
+  .hint { color: var(--muted); font-size: 13px; margin-bottom: 16px; line-height: 1.5; }
+  .section-hint { color: var(--muted); font-size: 13px; margin: 0 0 12px; line-height: 1.5; }
+  .section { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 18px; margin-bottom: 18px; }
+  [hidden] { display: none !important; }
+  input, select {
+    background: #262a32; color: var(--text); border: 1px solid var(--border);
+    border-radius: 6px; padding: 6px 8px; font-size: 13px;
+  }
+  button {
+    background: var(--accent); color: white; border: none; border-radius: 6px;
+    padding: 7px 14px; font-size: 13px; cursor: pointer; font-weight: 500;
+  }
+  button.secondary { background: #262a32; color: var(--text); border: 1px solid var(--border); }
+  button.danger { background: var(--danger); }
+  button:disabled { opacity: .5; cursor: default; }
+  .tabs { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 14px; }
+  .tabs button.active { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 10px; }
+  .tile { background: #262a32; border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; }
+  .tile .label { font-size: 12px; color: var(--muted); }
+  .tile .value { font-size: 20px; font-weight: 600; margin-top: 4px; }
+  .tile .ts { font-size: 11px; color: var(--muted); margin-top: 2px; }
+  .tile.main .value { color: var(--warm); font-size: 26px; }
+  .setpoint { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 14px;
+    background: #262a32; border: 1px solid var(--border); border-radius: 8px; padding: 12px; }
+  .setpoint input[type=number] { width: 100px; font-size: 16px; }
+  .setpoint .step { width: 36px; padding: 6px 0; }
+  .msg { font-size: 13px; margin-top: 8px; }
+  .msg.ok { color: var(--ok); }
+  .msg.error { color: var(--danger); }
+  .chart-box { position: relative; height: 280px; margin-top: 12px; }
+  .toolbar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  .group-title { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin: 14px 0 6px; }
+  .circuit-cfg { background: #262a32; border: 1px solid var(--border); border-radius: 8px; padding: 12px; margin-bottom: 10px; }
+  .cfg-row { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; }
+  .cfg-row label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
+  .cfg-row select[multiple] { min-height: 90px; }
+  .note { font-size: 12.5px; color: var(--muted); margin-top: 6px; }
+</style>
+</head>
+<body>
+{% include "_nav.html" %}
+<h1><img src="/static/logo.svg" alt="" width="28" height="28" style="vertical-align:middle;margin-right:8px;border-radius:6px;">🔥 Ogrzewanie</h1>
+<div class="hint">
+  Temperatury obwodów grzewczych i ciepłej wody z możliwością ustawienia zadanej temperatury.
+  Wybierz obwód, żeby zobaczyć jego czujniki i wykres; temperaturę ustawia się tylko
+  parametrami eBUS z zamkniętej listy bezpiecznych zapisów (zapis + odczyt zwrotny).
+  Obwody definiujesz niżej w sekcji „Konfiguracja obwodów”.
+</div>
+
+<div class="section">
+  <h2>Obwody grzewcze</h2>
+  <div class="tabs" id="circuitTabs"></div>
+  <div id="circuitEmpty" class="section-hint" hidden>Brak obwodów - dodaj pierwszy w sekcji „Konfiguracja obwodów” na dole strony.</div>
+  <div id="circuitView" hidden>
+    <div class="tiles" id="circuitTiles"></div>
+    <div id="circuitSetpoint"></div>
+    <div class="toolbar" style="margin-top:14px;">
+      <label style="font-size:13px;color:var(--muted);">Zakres wykresu
+        <select id="circuitRange"><option value="6">6 h</option><option value="24" selected>24 h</option><option value="168">7 dni</option><option value="720">30 dni</option></select>
+      </label>
+    </div>
+    <div class="chart-box"><canvas id="circuitChart"></canvas></div>
+  </div>
+</div>
+
+<div class="section">
+  <h2>🚿 Ciepła woda (CWU)</h2>
+  <div class="tiles" id="dhwTiles"></div>
+  <div id="dhwControls"></div>
+  <div class="chart-box" id="dhwChartBox" hidden><canvas id="dhwChart"></canvas></div>
+</div>
+
+<div class="section">
+  <h2>Wszystkie czujniki</h2>
+  <div class="toolbar">
+    <input type="text" id="sensorFilter" placeholder="Szukaj czujnika..." style="min-width:220px;">
+    <label style="font-size:13px;color:var(--muted);"><input type="checkbox" id="onlyTemps" checked> tylko temperatury</label>
+  </div>
+  <div id="allSensors"></div>
+</div>
+
+<div class="section">
+  <h2>Konfiguracja obwodów</h2>
+  <div class="section-hint">
+    Obwód = nazwa (np. „Obwód 1 - podłogówka”), czujnik temperatury pokazywany jako główny (też na mapie),
+    czujnik odczytu zadanej, dodatkowe czujniki do wykresu oraz sterowanie, którym ustawia się temperaturę.
+    Sterowanie wybierasz tylko z listy bezpiecznych parametrów eBUS - nowy parametr dochodzi dopiero po
+    podpatrzeniu zapisu oryginalnego panelu i teście. Zapis konfiguracji wymaga zalogowania.
+  </div>
+  <div id="circuitCfgList"></div>
+  <button type="button" class="secondary" id="addCircuitBtn">+ Dodaj obwód</button>
+  <h3>Ciepła woda (CWU)</h3>
+  <div class="circuit-cfg">
+    <div class="cfg-row">
+      <label>Czujnik temperatury CWU<select id="dhwSensor"></select></label>
+      <label>Czujnik zadanej CWU (odczyt)<select id="dhwSetpointSensor"></select></label>
+      <label>Sterowanie: temperatura CWU<select id="dhwControl"></select></label>
+      <label>Sterowanie: jednorazowe ładowanie CWU<select id="dhwChargeControl"></select></label>
+    </div>
+  </div>
+  <button type="button" id="saveCfgBtn">💾 Zapisz konfigurację</button>
+  <div class="msg" id="cfgMsg"></div>
+</div>
+
+<script>
+function escapeHtml(s) {
+  // Escapuje też cudzysłowy - wynik trafia także do atrybutów (value="...", data-*=...).
+  return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+async function authorizedFetch(url, options = {}) {
+  const resp = await fetch(url, options);
+  if (resp.status === 401) {
+    window.location.href = '/login?next=' + encodeURIComponent(location.pathname + location.search);
+    throw new Error('Wymagane zalogowanie');
+  }
+  return resp;
+}
+async function refreshAuthNav() {
+  const link = document.getElementById('authNavLink');
+  try {
+    const status = await (await fetch('/api/auth/status')).json();
+    if (status.logged_in) {
+      link.textContent = '🔓 Wyloguj'; link.href = '#';
+      link.onclick = async (e) => { e.preventDefault(); await fetch('/api/logout', { method: 'POST' }); window.location.reload(); };
+    } else {
+      link.textContent = '🔒 Zaloguj'; link.href = '/login?next=' + encodeURIComponent(location.pathname);
+    }
+  } catch (e) { }
+}
+
+const COLORS = ['#f2b93d', '#4d8dfd', '#3dd68c', '#e5484d', '#c792ea', '#5ecbe0', '#ff9f68', '#8b93a1'];
+let cfg = { circuits: [], dhw: {} };
+let controls = {};
+let sensorNames = [];
+let sensorMeta = {};
+let latest = {};
+let selectedCircuit = null;
+let circuitChart = null, dhwChart = null;
+
+const fmt = v => (Math.round(v * 10) / 10).toLocaleString('pl-PL');
+const labelOf = n => (sensorMeta[n] && sensorMeta[n].label) || n;
+const fmtTime = t => new Date(t * 1000).toLocaleString('pl-PL');
+const looksLikeTemp = n => /temp|°|ckt|cwu|zasil|powr|flow|storage|outdoor|zewn/i.test(n + ' ' + labelOf(n));
+
+async function loadAll() {
+  const [c, ctrl, names, configured] = await Promise.all([
+    fetch('/api/config/heating').then(r => r.json()),
+    fetch('/api/plugins/ebus/controls').then(r => r.ok ? r.json() : []).catch(() => []),
+    fetch('/api/sensors').then(r => r.json()),
+    fetch('/api/config/sensors').then(r => r.ok ? r.json() : []).catch(() => []),
+  ]);
+  cfg = c;
+  controls = Object.fromEntries((ctrl || []).map(x => [x.id, x]));
+  sensorNames = names;
+  sensorMeta = Object.fromEntries((configured || []).map(s => [s.name, s]));
+  if (!selectedCircuit || !cfg.circuits.find(x => x.id === selectedCircuit)) {
+    selectedCircuit = cfg.circuits.length ? cfg.circuits[0].id : null;
+  }
+}
+
+async function refreshLatest() {
+  latest = await (await fetch('/api/sensors/latest')).json();
+}
+
+function tile(label, name, main) {
+  const r = name ? latest[name] : null;
+  return `<div class="tile ${main ? 'main' : ''}">
+    <div class="label">${escapeHtml(label)}</div>
+    <div class="value">${r ? fmt(r.v) : '—'}</div>
+    <div class="ts">${r ? fmtTime(r.t) : (name ? 'brak odczytów' : 'nie ustawiono')}</div>
+  </div>`;
+}
+
+function setpointHtml(controlId, setpointSensor, prefix) {
+  const ctrl = controlId ? controls[controlId] : null;
+  if (!controlId) return `<div class="note">Brak przypisanego sterowania - temperatury nie da się ustawić z panelu.</div>`;
+  if (!ctrl) return `<div class="note">Sterowanie „${escapeHtml(controlId)}” jest niedostępne (wtyczka eBUS wyłączona?).</div>`;
+  if (!ctrl.enabled) return `<div class="note">Sterowanie „${escapeHtml(ctrl.label)}” jest wyłączone w konfiguracji eBUS.</div>`;
+  const cur = setpointSensor && latest[setpointSensor] ? latest[setpointSensor].v : (ctrl.min + ctrl.max) / 2;
+  const val = Math.min(ctrl.max, Math.max(ctrl.min, Math.round(cur / ctrl.step) * ctrl.step));
+  return `<div class="setpoint" data-control="${escapeHtml(ctrl.id)}" data-prefix="${prefix}">
+      <strong style="margin-right:6px;">${escapeHtml(ctrl.label)}</strong>
+      <button type="button" class="secondary step" data-delta="-1">−</button>
+      <input type="number" class="sp-input" min="${ctrl.min}" max="${ctrl.max}" step="${ctrl.step}" value="${val}">
+      <button type="button" class="secondary step" data-delta="1">+</button>
+      <span>${escapeHtml(ctrl.unit)} (${fmt(ctrl.min)}–${fmt(ctrl.max)})</span>
+      <button type="button" class="sp-set">Ustaw</button>
+    </div>
+    <div class="note">${escapeHtml(ctrl.note || '')}</div>
+    <div class="msg sp-msg" id="${prefix}Msg"></div>`;
+}
+
+function bindSetpoints(root) {
+  root.querySelectorAll('.setpoint').forEach(box => {
+    const input = box.querySelector('.sp-input');
+    box.querySelectorAll('.step').forEach(b => b.addEventListener('click', () => {
+      const step = parseFloat(input.step), v = parseFloat(input.value) + step * parseInt(b.dataset.delta);
+      input.value = Math.min(parseFloat(input.max), Math.max(parseFloat(input.min), Math.round(v / step) * step));
+    }));
+    box.querySelector('.sp-set').addEventListener('click', async (e) => {
+      const btn = e.currentTarget;
+      const msg = document.getElementById(box.dataset.prefix + 'Msg');
+      btn.disabled = true;
+      msg.className = 'msg'; msg.textContent = '⏳ Zapis do kotła i odczyt zwrotny...';
+      try {
+        const resp = await authorizedFetch(`/api/plugins/ebus/controls/${encodeURIComponent(box.dataset.control)}`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ value: parseFloat(input.value) }),
+        });
+        const data = await resp.json();
+        if (resp.ok) { msg.className = 'msg ok'; msg.textContent = `✅ Ustawiono ${fmt(data.readback ?? parseFloat(input.value))}`; }
+        else { msg.className = 'msg error'; msg.textContent = '❌ ' + (data.error || 'Błąd'); }
+      } catch (err) { msg.className = 'msg error'; msg.textContent = '❌ ' + err.message; }
+      btn.disabled = false;
+    });
+  });
+}
+
+function renderCircuitTabs() {
+  const tabs = document.getElementById('circuitTabs');
+  tabs.innerHTML = cfg.circuits.map(c => {
+    const t = c.temp_sensor && latest[c.temp_sensor] ? ` · ${fmt(latest[c.temp_sensor].v)}°` : '';
+    return `<button type="button" class="secondary ${c.id === selectedCircuit ? 'active' : ''}" data-id="${escapeHtml(c.id)}">${escapeHtml(c.name)}${t}</button>`;
+  }).join('');
+  tabs.querySelectorAll('button').forEach(b => b.addEventListener('click', () => {
+    selectedCircuit = b.dataset.id; renderCircuit(true);
+  }));
+  document.getElementById('circuitEmpty').hidden = cfg.circuits.length > 0;
+  document.getElementById('circuitView').hidden = cfg.circuits.length === 0;
+}
+
+function circuitSensors(c) {
+  return [...new Set([c.temp_sensor, c.setpoint_sensor, ...(c.sensors || [])].filter(Boolean))];
+}
+
+async function renderCircuit(withChart) {
+  renderCircuitTabs();
+  const c = cfg.circuits.find(x => x.id === selectedCircuit);
+  if (!c) return;
+  const tiles = [tile('Temperatura', c.temp_sensor, true)];
+  if (c.setpoint_sensor) tiles.push(tile('Zadana (odczyt z kotła)', c.setpoint_sensor));
+  (c.sensors || []).filter(n => n !== c.temp_sensor && n !== c.setpoint_sensor).forEach(n => tiles.push(tile(labelOf(n), n)));
+  document.getElementById('circuitTiles').innerHTML = tiles.join('');
+  const sp = document.getElementById('circuitSetpoint');
+  if (withChart || !sp.contains(document.activeElement)) {
+    sp.innerHTML = setpointHtml(c.control, c.setpoint_sensor, 'circuit');
+    bindSetpoints(sp);
+  }
+  if (withChart) await drawChart('circuitChart', circuitSensors(c), parseFloat(document.getElementById('circuitRange').value), 'circuit');
+}
+
+async function fetchSeries(names, hours) {
+  return Promise.all(names.map(async (n, i) => {
+    const data = await (await fetch(`/api/history?sensor=${encodeURIComponent(n)}&hours=${hours}`)).json();
+    return { label: labelOf(n), data: data.map(d => ({ x: d.t * 1000, y: d.v })), borderColor: COLORS[i % COLORS.length],
+             backgroundColor: COLORS[i % COLORS.length] + '22', pointRadius: 0, tension: 0.2, borderWidth: i === 0 ? 2.5 : 1.5 };
+  }));
+}
+
+async function drawChart(canvasId, names, hours, which) {
+  const xMax = Date.now(), xMin = xMax - hours * 3600e3;
+  const datasets = names.length ? await fetchSeries(names, hours) : [];
+  const old = which === 'circuit' ? circuitChart : dhwChart;
+  if (old) old.destroy();
+  const chart = new Chart(document.getElementById(canvasId), {
+    type: 'line', data: { datasets },
+    options: {
+      maintainAspectRatio: false, parsing: false, animation: false,
+      interaction: { mode: 'nearest', axis: 'x', intersect: false },
+      scales: {
+        x: { type: 'linear', min: xMin, max: xMax, ticks: { color: '#8b93a1', maxTicksLimit: 8, callback: v => new Date(v).toLocaleString('pl-PL', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) }, grid: { color: '#2c3038' } },
+        y: { ticks: { color: '#8b93a1', callback: v => v + '°' }, grid: { color: '#2c3038' } },
+      },
+      plugins: { legend: { labels: { color: '#e6e8eb' } },
+                 tooltip: { callbacks: { title: items => items.length ? new Date(items[0].parsed.x).toLocaleString('pl-PL') : '' } } },
+    },
+  });
+  if (which === 'circuit') circuitChart = chart; else dhwChart = chart;
+}
+
+async function renderDhw(withChart) {
+  const d = cfg.dhw || {};
+  const tiles = [tile('Temperatura CWU', d.sensor, true)];
+  if (d.setpoint_sensor) tiles.push(tile('Zadana CWU (odczyt)', d.setpoint_sensor));
+  document.getElementById('dhwTiles').innerHTML = tiles.join('');
+  const box = document.getElementById('dhwControls');
+  if (withChart || !box.contains(document.activeElement)) {
+    let html = '';
+    if (d.control) html += setpointHtml(d.control, d.setpoint_sensor, 'dhw');
+    const charge = d.charge_control ? controls[d.charge_control] : null;
+    if (charge && charge.enabled) {
+      html += setpointHtml(d.charge_control, '', 'dhwCharge');
+    }
+    if (!d.control && !d.charge_control) {
+      html += `<div class="note" style="margin-top:12px;">
+        Zmiana temperatury CWU i jednorazowe ładowanie (tryb pobierania ciepłej wody) nie są jeszcze dostępne:
+        ze względów bezpieczeństwa zapis do kotła jest dozwolony tylko dla parametrów, których zapis podpatrzono
+        z oryginalnego panelu i przetestowano z odczytem zwrotnym. Gdy taki parametr trafi na listę bezpiecznych
+        zapisów eBUS, wybierz go w „Konfiguracji obwodów → Ciepła woda”.</div>`;
+    }
+    box.innerHTML = html;
+    bindSetpoints(box);
+  }
+  const chartBox = document.getElementById('dhwChartBox');
+  const names = [d.sensor, d.setpoint_sensor].filter(Boolean);
+  chartBox.hidden = names.length === 0;
+  if (withChart && names.length) await drawChart('dhwChart', names, 168, 'dhw');
+}
+
+function topicCircuit(topic) {
+  const parts = (topic || '').split('/').filter(Boolean);
+  return parts.length >= 2 ? parts[1] : '';
+}
+
+function renderAllSensors() {
+  const q = document.getElementById('sensorFilter').value.trim().toLowerCase();
+  const onlyTemps = document.getElementById('onlyTemps').checked;
+  const groups = new Map();
+  sensorNames.filter(n => (!q || n.toLowerCase().includes(q) || labelOf(n).toLowerCase().includes(q)) && (!onlyTemps || looksLikeTemp(n)))
+    .forEach(n => {
+      const g = topicCircuit(sensorMeta[n] && sensorMeta[n].mqtt_topic) || 'inne';
+      if (!groups.has(g)) groups.set(g, []);
+      groups.get(g).push(n);
+    });
+  const el = document.getElementById('allSensors');
+  if (!groups.size) { el.innerHTML = '<div class="section-hint" style="margin-top:10px;">Brak czujników.</div>'; return; }
+  el.innerHTML = Array.from(groups.entries()).map(([g, names]) =>
+    `<div class="group-title">${escapeHtml(g)}</div><div class="tiles">${names.map(n => tile(labelOf(n), n)).join('')}</div>`).join('');
+}
+
+// ---- Konfiguracja ----
+function sensorOptions(selected, multiple) {
+  const sel = multiple ? new Set(selected || []) : new Set([selected || '']);
+  return (multiple ? '' : '<option value="">(brak)</option>') +
+    sensorNames.map(n => `<option value="${escapeHtml(n)}" ${sel.has(n) ? 'selected' : ''}>${escapeHtml(labelOf(n))}${labelOf(n) !== n ? ' (' + escapeHtml(n) + ')' : ''}</option>`).join('');
+}
+function controlOptions(selected) {
+  return '<option value="">(brak - tylko odczyt)</option>' +
+    Object.values(controls).map(c => `<option value="${escapeHtml(c.id)}" ${c.id === selected ? 'selected' : ''}>${escapeHtml(c.label)}</option>`).join('');
+}
+
+function renderCfg() {
+  const list = document.getElementById('circuitCfgList');
+  list.innerHTML = cfg.circuits.map((c, i) => `
+    <div class="circuit-cfg" data-idx="${i}" data-id="${escapeHtml(c.id)}">
+      <div class="cfg-row">
+        <label>Nazwa obwodu<input type="text" class="c-name" value="${escapeHtml(c.name)}" placeholder="np. Obwód 1 - podłogówka"></label>
+        <label>Czujnik temperatury (główny)<select class="c-temp">${sensorOptions(c.temp_sensor)}</select></label>
+        <label>Czujnik zadanej (odczyt)<select class="c-setpoint">${sensorOptions(c.setpoint_sensor)}</select></label>
+        <label>Sterowanie temperaturą<select class="c-control">${controlOptions(c.control)}</select></label>
+        <label>Dodatkowe czujniki (Ctrl/Cmd = wiele)<select class="c-sensors" multiple>${sensorOptions(c.sensors, true)}</select></label>
+      </div>
+      <button type="button" class="secondary c-remove" style="margin-top:8px;">🗑 Usuń obwód</button>
+    </div>`).join('');
+  list.querySelectorAll('.c-remove').forEach(b => b.addEventListener('click', () => {
+    collectCfg();
+    cfg.circuits.splice(parseInt(b.closest('.circuit-cfg').dataset.idx), 1);
+    renderCfg();
+  }));
+  const d = cfg.dhw || {};
+  document.getElementById('dhwSensor').innerHTML = sensorOptions(d.sensor);
+  document.getElementById('dhwSetpointSensor').innerHTML = sensorOptions(d.setpoint_sensor);
+  document.getElementById('dhwControl').innerHTML = controlOptions(d.control);
+  document.getElementById('dhwChargeControl').innerHTML = controlOptions(d.charge_control);
+}
+
+function collectCfg() {
+  cfg.circuits = Array.from(document.querySelectorAll('#circuitCfgList .circuit-cfg')).map(box => ({
+    id: box.dataset.id,
+    name: box.querySelector('.c-name').value.trim(),
+    temp_sensor: box.querySelector('.c-temp').value,
+    setpoint_sensor: box.querySelector('.c-setpoint').value,
+    control: box.querySelector('.c-control').value,
+    sensors: Array.from(box.querySelector('.c-sensors').selectedOptions).map(o => o.value),
+  }));
+  cfg.dhw = {
+    sensor: document.getElementById('dhwSensor').value,
+    setpoint_sensor: document.getElementById('dhwSetpointSensor').value,
+    control: document.getElementById('dhwControl').value,
+    charge_control: document.getElementById('dhwChargeControl').value,
+  };
+}
+
+document.getElementById('addCircuitBtn').addEventListener('click', () => {
+  collectCfg();
+  cfg.circuits.push({ id: '', name: `Obwód ${cfg.circuits.length + 1}`, temp_sensor: '', setpoint_sensor: '', control: '', sensors: [] });
+  renderCfg();
+});
+
+document.getElementById('saveCfgBtn').addEventListener('click', async () => {
+  collectCfg();
+  const msg = document.getElementById('cfgMsg');
+  try {
+    const resp = await authorizedFetch('/api/config/heating', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(cfg),
+    });
+    const data = await resp.json();
+    if (!resp.ok) { msg.className = 'msg error'; msg.textContent = '❌ ' + (data.error || 'Błąd zapisu'); return; }
+    cfg = data.heating;
+    msg.className = 'msg ok'; msg.textContent = '✅ ' + data.message;
+    if (!cfg.circuits.find(x => x.id === selectedCircuit)) selectedCircuit = cfg.circuits.length ? cfg.circuits[0].id : null;
+    renderCfg();
+    await renderCircuit(true);
+    await renderDhw(true);
+  } catch (e) { msg.className = 'msg error'; msg.textContent = '❌ ' + e.message; }
+});
+
+document.getElementById('circuitRange').addEventListener('change', () => renderCircuit(true));
+document.getElementById('sensorFilter').addEventListener('input', renderAllSensors);
+document.getElementById('onlyTemps').addEventListener('change', renderAllSensors);
+
+(async () => {
+  await refreshAuthNav();
+  await loadAll();
+  await refreshLatest();
+  renderCfg();
+  await renderCircuit(true);
+  await renderDhw(true);
+  renderAllSensors();
+  setInterval(async () => {
+    await refreshLatest();
+    renderCircuit(false);
+    renderDhw(false);
+    renderAllSensors();
+  }, 15000);
+  setInterval(() => { renderCircuit(true); renderDhw(true); }, 300000);
+})();
+</script>
+</body>
+</html>
