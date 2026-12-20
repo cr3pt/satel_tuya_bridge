@@ -167,6 +167,15 @@ SNAPSHOT_S="$(to_seconds "$SNAPSHOT_EVERY")" || die "zły format czasu: $SNAPSHO
 case "$RAW_MODE" in messages|bytes|off) ;; *) die "--raw: messages, bytes albo off" ;; esac
 if [[ "$MQTT_HOST" == *:* ]]; then MQTT_PORT="${MQTT_HOST##*:}"; MQTT_HOST="${MQTT_HOST%:*}"; fi
 
+# Zła nazwa kontenera dawała pusty log dopiero w podsumowaniu po dobie.
+if [[ -n "$DOCKER_CONTAINER" ]]; then
+  have docker || die "brak polecenia docker"
+  if ! docker inspect --type container "$DOCKER_CONTAINER" >/dev/null 2>&1; then
+    hint="$(docker ps --format '{{.Names}} ({{.Image}})' 2>/dev/null | grep -i ebus | tr '\n' ' ')"
+    die "nie ma kontenera '$DOCKER_CONTAINER' (-c podaje NAZWĘ kontenera, nie obrazu).${hint:+ Kontenery z ebusd: $hint}"
+  fi
+fi
+
 if pid="$(running_pid)"; then
   die "zbieranie już trwa (PID $pid, $(sed -n 1p "$STATE_FILE")) - najpierw: $0 stop"
 fi
@@ -262,7 +271,9 @@ summarize() {
   local problems=0 n f
   log "--- Podsumowanie ---"
   if [[ -f "$OUT/ebusd.log" ]]; then
-    if [[ ! -s "$OUT/ebusd.log" ]]; then
+    if grep -qE 'Error response from daemon|No such container' "$OUT/ebusd.log"; then
+      log "PROBLEM: ebusd.log zawiera błąd Dockera: $(grep -m1 -E 'Error response from daemon|No such container' "$OUT/ebusd.log")"; problems=$((problems + 1))
+    elif [[ ! -s "$OUT/ebusd.log" ]]; then
       log "PROBLEM: ebusd.log jest pusty - log ebusd nie dopisywał nic (złe źródło logu? -l/-c/-j)"; problems=$((problems + 1))
     elif [[ "$RAW_MODE" != "off" ]]; then
       n="$(grep -Ec '[<>][0-9a-fA-F]{2}' "$OUT/ebusd.log")"

@@ -252,3 +252,25 @@ def test_ctrl_c_during_interactive_wait_keeps_commands_intact(fake_ebusd, tmp_pa
     run_dir = collect_log.parent
     assert "bai,FlowTemp" in (run_dir / "find_end.csv").read_text(), err
     assert "3008b5100100" in (run_dir / "grab_end.txt").read_text(), err
+
+
+def test_wrong_docker_container_name_fails_fast_with_hint(fake_ebusd, tmp_path):
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    stub = bindir / "docker"
+    stub.write_text(
+        '#!/bin/sh\n'
+        'case "$1" in\n'
+        '  inspect) echo "Error: No such container: $4" >&2; exit 1 ;;\n'
+        '  ps) echo "satel_tuya_bridge-ebusd-1 (john30/ebusd)"; echo "mosquitto (eclipse-mosquitto:2)" ;;\n'
+        'esac\n'
+    )
+    stub.chmod(0o755)
+    env = dict(os.environ, EBUSD_COLLECT_STATE_DIR=str(tmp_path), PATH=f"{bindir}:{os.environ['PATH']}")
+    proc = subprocess.run(["bash", str(SCRIPT), "-p", str(fake_ebusd), "-c", "ebusd", "-d", "1s",
+                           "-o", str(tmp_path / "out")],
+                          stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30, env=env)
+    assert proc.returncode != 0
+    assert "nie ma kontenera 'ebusd'" in proc.stderr
+    assert "satel_tuya_bridge-ebusd-1 (john30/ebusd)" in proc.stderr
+    assert not (tmp_path / "out").exists() or not list((tmp_path / "out").glob("*.tar.gz"))
