@@ -189,6 +189,21 @@ if [[ -n "$DOCKER_CONTAINER" ]]; then
   fi
 fi
 
+# Plik stanu po starym zbieraniu (np. bez sudo) blokował zapis: w /tmp
+# (sticky + fs.protected_regular) nawet root nie nadpisze cudzego pliku.
+# Zapis przez plik tymczasowy + mv działa; martwy plik stanu usuwamy.
+write_state() {
+  local tmp
+  tmp="$(mktemp "${STATE_FILE}.XXXXXX")" || return 1
+  printf '%s\n%s\n' "$1" "$2" >"$tmp" && chmod 644 "$tmp" && mv -f "$tmp" "$STATE_FILE" || { rm -f "$tmp"; return 1; }
+}
+if [[ -e "$STATE_FILE" ]] && ! running_pid >/dev/null; then
+  rm -f "$STATE_FILE" 2>/dev/null || mv -f "$STATE_FILE" "$STATE_FILE.old.$$" 2>/dev/null
+fi
+if [[ -e "$STATE_FILE" ]] && ! running_pid >/dev/null; then
+  die "nie mogę usunąć starego pliku stanu $STATE_FILE (należy do innego użytkownika) - usuń go: sudo rm $STATE_FILE"
+fi
+
 if pid="$(running_pid)"; then
   die "zbieranie już trwa (PID $pid, $(sed -n 1p "$STATE_FILE")) - najpierw: $0 stop"
 fi
@@ -206,12 +221,17 @@ if [[ $BACKGROUND -eq 1 ]]; then
   else
     nohup bash "$0" "${child_args[@]}" </dev/null >"$console" 2>&1 &
   fi
-  for _ in $(seq 1 15); do
+  child=$!
+  # Start trwa ~15 s (zrzuty, test surowego ruchu, MQTT). O porażce decyduje
+  # to, czy proces żyje - nie samo słowo BŁĄD w komunikatach.
+  for _ in $(seq 1 45); do
     sleep 1
-    grep -q 'Zbieram do\|BŁĄD' "$console" 2>/dev/null && break
+    grep -q 'Zbieram do' "$console" 2>/dev/null && break
+    kill -0 "$child" 2>/dev/null || break
   done
   cat "$console" >&2
-  if grep -q 'BŁĄD' "$console" || ! pid="$(running_pid)"; then
+  if ! pid="$(running_pid)"; then
+    kill -0 "$child" 2>/dev/null && log "Uwaga: proces $child działa, ale nie zapisał pliku stanu - zatrzymaj go: sudo kill $child"
     die "zbieranie w tle nie wystartowało (wyżej komunikaty, plik $console)"
   fi
   log "Działa w tle (PID $pid). Możesz zamknąć sesję."
@@ -268,7 +288,7 @@ NAME="ebusd_collect_${STAMP}"
 mkdir -p "$OUT_BASE" || die "nie mogę utworzyć $OUT_BASE"
 OUT="$(cd "$OUT_BASE" && pwd)/$NAME"
 mkdir -p "$OUT/snapshots" || die "nie mogę utworzyć $OUT"
-printf '%s\n%s\n' "$OUT" "$$" >"$STATE_FILE"
+write_state "$OUT" "$$" || die "nie mogę zapisać pliku stanu $STATE_FILE"
 : >"$OUT/markers.tsv"
 COLLECT_LOG="$OUT/collect.log"
 log "Start zbierania: ebusd $HOST:$PORT, $state"
@@ -459,8 +479,11 @@ if [[ -n "$MQTT_HOST" ]]; then
   fi
   if [[ -n "$MQTT_HOST" ]]; then
     sleep 5
-    if grep -qiE 'error|refused|unable|not found|no such' "$OUT/mqtt.log" 2>/dev/null; then
-      log "BŁĄD: klient MQTT nie działa: $(grep -m1 -iE 'error|refused|unable|not found|no such' "$OUT/mqtt.log")"
+    # Tylko linie bez znacznika czasu to komunikaty klienta; treść wiadomości
+    # ebusd (np. "error: ERR: ...") nie może być brana za błąd połączenia.
+    mqtt_err="$(grep -v '^[0-9]' "$OUT/mqtt.log" 2>/dev/null | grep -m1 -iE 'error|refused|unable|not found|no such')"
+    if [[ -n "$mqtt_err" ]]; then
+      log "Uwaga: klient MQTT zgłasza problem (zbieranie z ebusd trwa dalej): $mqtt_err"
     fi
   fi
 fi
