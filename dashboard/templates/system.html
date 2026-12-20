@@ -37,6 +37,12 @@
     background: var(--accent); color: white; border: none; border-radius: 6px;
     padding: 8px 16px; font-size: 13px; cursor: pointer; font-weight: 500;
   }
+  .health-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 10px; }
+  .health-card { background: #262a32; border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; }
+  .health-card .label { font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+  .health-card .value { font-size: 14px; font-weight: 500; }
+  .health-card.ok .value { color: var(--ok); }
+  .health-card.bad .value { color: var(--danger); }
   button.secondary { background: #262a32; color: var(--text); border: 1px solid var(--border); }
   button.danger { background: #3a1a1c; color: var(--danger); border: 1px solid var(--danger); }
   button:disabled { opacity: 0.5; cursor: not-allowed; }
@@ -74,7 +80,13 @@
 <div class="hint">
   Konta administratorskie, tryb logowania do panelu i domyślny poziom
   logów - rzeczy, które NIE są przypisane do żadnej konkretnej wtyczki
-  (ustawienia per integracja - zakładka 🧩 Wtyczki). Wymaga zalogowania.
+  (ustawienia per integracja - ⚙ Ustawienia -&gt; 🧩 Wtyczki). Wymaga zalogowania.
+</div>
+
+<div class="section" id="healthSection">
+  <h2>Zdrowie połączeń</h2>
+  <div class="section-hint">Stan połączeń bridge'a z centralą Satel, MQTT, chmurami i pozostałymi integracjami (odświeżane co 5 s).</div>
+  <div id="statusHealth" class="health-grid"></div>
 </div>
 
 <div class="section" id="usersSection">
@@ -573,6 +585,21 @@ if (initialLogger) {
 }
 loadLoggerOptions();
 loadLogs();
+
+async function loadHealth() {
+  const el = document.getElementById('statusHealth');
+  try {
+    const rows = await (await fetch('/api/status?category=system_health')).json();
+    if (!rows.length) { el.innerHTML = '<div class="section-hint" style="margin:0">Brak danych — jeszcze nic nie odczytano.</div>'; return; }
+    el.innerHTML = rows.map(r => {
+      const v = String(r.value || '').toLowerCase();
+      const cls = v.startsWith('połączono') ? 'ok' : (v.startsWith('wyłączono (wtyczka)') || v.startsWith('brak danych (wtyczka wyłączona)')) ? '' : 'bad';
+      return `<div class="health-card ${cls}"><div class="label">${escapeHtml(r.label)}</div><div class="value">${escapeHtml(r.value)}</div></div>`;
+    }).join('');
+  } catch (e) { }
+}
+loadHealth();
+setInterval(loadHealth, 5000);
 </script>
 </body>
 </html>

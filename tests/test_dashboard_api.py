@@ -1843,3 +1843,102 @@ async def test_motion_debug_is_private_and_omits_internal_identifiers(client):
     data = await response.get_json()
     assert data["events"][0]["message"] == "Poza oknem"
     assert data["timers"] == [{"device": "A", "rule": "Korytarz", "deadline": 100}]
+
+
+class TestMainTabs:
+    """Zakładki główne: Mapa (/), Alarm, Energia, Ogrzewanie, Ustawienia (podzakładki)."""
+
+    @pytest.mark.parametrize("path", ["/", "/map", "/alarm", "/energy", "/heating", "/settings/map"])
+    async def test_pages_require_login(self, client, path):
+        resp = await client.get(path, follow_redirects=False)
+        assert resp.status_code == 302
+        assert "/login" in resp.headers["Location"]
+
+    @pytest.mark.parametrize("path", ["/", "/map", "/alarm", "/energy", "/heating", "/settings/map"])
+    async def test_pages_load_with_main_nav(self, client, path):
+        resp = await client.get(path, headers=_basic_auth_header("test_haslo_123"))
+        assert resp.status_code == 200
+        html = await resp.get_data(as_text=True)
+        for href in ('href="/"', 'href="/alarm"', 'href="/energy"', 'href="/heating"', 'href="/plugins"'):
+            assert href in html, (path, href)
+
+    async def test_settings_subnav_only_on_settings_pages(self, client):
+        auth = _basic_auth_header("test_haslo_123")
+        settings_html = await (await client.get("/system", headers=auth)).get_data(as_text=True)
+        assert 'href="/settings/map"' in settings_html and 'href="/automations"' in settings_html
+        alarm_html = await (await client.get("/alarm", headers=auth)).get_data(as_text=True)
+        assert 'href="/settings/map"' not in alarm_html
+
+    async def test_settings_redirects_to_plugins(self, client):
+        resp = await client.get("/settings", headers=_basic_auth_header("test_haslo_123"), follow_redirects=False)
+        assert resp.status_code == 302 and resp.headers["Location"].endswith("/plugins")
+
+    async def test_map_modes(self, client):
+        auth = _basic_auth_header("test_haslo_123")
+        live = await (await client.get("/", headers=auth)).get_data(as_text=True)
+        edit = await (await client.get("/settings/map", headers=auth)).get_data(as_text=True)
+        assert 'id="saveMapBtn"' not in live and 'id="modeEditBtn"' not in live
+        assert 'id="saveMapBtn"' in edit and 'id="modeEditBtn"' in edit
+
+    async def test_energy_tab_hides_configuration(self, client):
+        auth = _basic_auth_header("test_haslo_123")
+        results = await (await client.get("/energy", headers=auth)).get_data(as_text=True)
+        settings = await (await client.get("/plugins/energy_cost", headers=auth)).get_data(as_text=True)
+        assert '<div class="section" hidden>\n  <h2>Konfiguracja</h2>' in results
+        assert '<div class="section">\n  <h2>Wynik</h2>' in results
+        assert '<div class="section" hidden>\n  <h2>Wynik</h2>' in settings
+        assert '<div class="section">\n  <h2>Konfiguracja</h2>' in settings
+
+
+class TestLatestReadings:
+    async def test_latest_requires_auth_and_returns_last_value(self, client):
+        import dashboard.app as app_module
+        assert (await client.get("/api/sensors/latest")).status_code == 401
+        with app_module.history._lock:
+            app_module.history._conn.executemany(
+                "INSERT INTO readings (ts, sensor, value) VALUES (?, ?, ?)",
+                [(1.0, "t_a", 20.0), (2.0, "t_a", 21.5), (1.5, "t_b", 40.0)])
+            app_module.history._conn.commit()
+        auth = _basic_auth_header("test_haslo_123")
+        data = await (await client.get("/api/sensors/latest?names=t_a,t_b,brak", headers=auth)).get_json()
+        assert data["t_a"] == {"t": 2.0, "v": 21.5}
+        assert data["t_b"]["v"] == 40.0 and "brak" not in data
+        everything = await (await client.get("/api/sensors/latest", headers=auth)).get_json()
+        assert {"t_a", "t_b"} <= set(everything)
+
+
+class TestHeatingConfig:
+    async def test_defaults(self, client):
+        resp = await client.get("/api/config/heating", headers=_basic_auth_header("test_haslo_123"))
+        assert resp.status_code == 200
+        data = await resp.get_json()
+        assert data["circuits"] == [] and data["dhw"]["control"] == ""
+
+    async def test_save_requires_auth(self, client):
+        assert (await client.post("/api/config/heating", json={"circuits": []})).status_code == 401
+
+    async def test_save_and_read_back(self, client):
+        auth = _basic_auth_header("test_haslo_123")
+        payload = {"circuits": [
+            {"name": "Obwód 1", "temp_sensor": "t_a", "setpoint_sensor": "sp", "sensors": ["t_a", "t_b", "t_b"],
+             "control": "room_setpoint"},
+            {"name": "Obwód 2", "id": "Obwód 1"},
+        ], "dhw": {"sensor": "cwu"}}
+        resp = await client.post("/api/config/heating", json=payload, headers=auth)
+        assert resp.status_code == 200, await resp.get_json()
+        saved = await (await client.get("/api/config/heating", headers=auth)).get_json()
+        c1, c2 = saved["circuits"]
+        assert c1["control"] == "room_setpoint" and c1["sensors"] == ["t_a", "t_b"]
+        assert c1["id"] != c2["id"]
+        assert saved["dhw"] == {"sensor": "cwu", "setpoint_sensor": "", "control": "", "charge_control": ""}
+
+    @pytest.mark.parametrize("payload", [
+        {"circuits": [{"name": "X", "control": "hwc_setpoint_niebezpieczne"}]},
+        {"circuits": [{"name": ""}]},
+        {"circuits": "zle"},
+        {"dhw": {"charge_control": "cokolwiek"}},
+        [],
+    ])
+    async def test_rejects_unknown_controls_and_bad_data(self, client, payload):
+        resp = await client.post("/api/config/heating", json=payload, headers=_basic_auth_header("test_haslo_123"))
+        assert resp.status_code == 400

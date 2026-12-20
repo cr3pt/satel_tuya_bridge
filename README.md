@@ -881,32 +881,42 @@ python -m dashboard.app --config config.db --port 8090
 
 Panel dostępny pod `http://<adres-rpi>:8090/` - **wymaga zalogowania od
 razu, przed zobaczeniem czegokolwiek** (patrz sekcja "Bezpieczeństwo
-panelu" niżej). Rozwijane menu **⚙ Ustawienia** w górnym pasku zbiera
-**🧩 Wtyczki** (`/plugins` - własna strona KAŻDEJ integracji: host/port/
-klucze razem z czujnikami/strefami/urządzeniami, patrz niżej),
-**🎬 Automatyzacje** (`/automations` - sceny/reguły ruchu/harmonogramy/
-eskalacja/symulacja obecności/lokalizacja, patrz sekcja "Automatyzacje"
-niżej) i **⚙ Ogólne** (`/system` - konta administratorskie, logi, restart,
-kopia zapasowa).
+panelu" niżej). Górny pasek ma pięć zakładek:
 
-### Wykres historii - wybór wielu czujników naraz
+- **🗺 Mapa** (`/`, też `/map`) - interaktywny plan domu na żywo: ikony
+  czujek i włączników ze stanem (zielona = aktywna), wartości liczbowe
+  czujników nad ikonami, temperatura pomieszczeń przypisanych do obwodu
+  grzewczego i ustawianie jej z panelu bocznego, tryb 🎛 Sterowanie
+  (klik przełącza włącznik Tuya), karty włączników/urządzeń AGD, wykres
+  historii wybranych czujników i własne wykresy.
+- **🔒 Alarm** (`/alarm`) - uzbrajanie/rozbrajanie stref, czujki i wyjścia
+  Satel, wirtualne wejścia, naruszenia, wykres aktywności alarmowej,
+  dziennik zdarzeń i historia alarmów.
+- **⚡ Energia** (`/energy`) - zużycie i koszty prądu: wynik dla okresu,
+  okresy rozliczeniowe, cykle dni/tygodni/miesięcy, wykresy dzienne
+  i własne wykresy.
+- **🔥 Ogrzewanie** (`/heating`) - obwody grzewcze (wybierasz obwód i
+  ustawiasz jego temperaturę), ciepła woda (CWU), wszystkie czujniki
+  temperatury i wykresy. Obwód = nazwa + czujnik temperatury + czujnik
+  odczytu zadanej + dodatkowe czujniki + sterowanie z zamkniętej listy
+  bezpiecznych zapisów eBUS (patrz "Sterowanie nastawami"); konfiguracja
+  w dolnej sekcji strony (`/api/config/heating`, dokument `heating`
+  w config_store). Zmiana temperatury CWU i jednorazowe ładowanie CWU
+  pojawią się, gdy odpowiedni zapis zostanie podpatrzony i dodany do
+  bezpiecznej listy.
+- **⚙ Ustawienia** - podzakładki **🧩 Wtyczki** (`/plugins`),
+  **🎬 Automatyzacje** (`/automations`), **🔀 Flow** (`/flows`),
+  **🏠 Mapa** (`/settings/map` - rysowanie planu, ikony, meble,
+  przypisanie obwodu grzewczego do pomieszczenia), **⚙ Ogólne**
+  (`/system` - zdrowie połączeń, konta, logi, restart, kopia zapasowa)
+  i **💰 Koszty** (`/plugins/energy_cost` - liczniki, taryfy, ceny,
+  START LICZNIKA; widoczne, gdy skonfigurowano licznik).
 
-Przycisk **"Czujniki (N) ▾"** nad wykresem otwiera panel z listą WSZYSTKICH
-czujników, które mają choć jeden zapisany odczyt (tylko liczbowe czujniki
-eBUS - Satel/Tuya mają na razie tylko status na żywo, bez historii do
-wykresu). Lista jest:
+### Wykres historii czujników
 
-- **pogrupowana wg obwodu** - ten sam mechanizm co grupowanie w
-  `/plugins/ebus` (drugi segment tematu MQTT, np. `ebusd/bm/...` i
-  `ebusd/fha/...` trafiają do osobnych grup "bm"/"fha"),
-- **filtrowalna** - pole tekstowe nad listą filtruje po nazwie/etykiecie,
-- **wielokrotnego wyboru** - zaznacz kilka czujników naraz, żeby nałożyć
-  je na jednym wykresie (np. porównać temperaturę zasilania i powrotu) -
-  każdy dostaje inny kolor linii, z osobną legendą.
-
-Wybór zapamiętywany jest tylko w pamięci karty przeglądarki (jak reszta
-stanu UI) - znika przy odświeżeniu strony, przy starcie domyślnie
-zaznaczony jest pierwszy czujnik na liście.
+Na zakładce 🗺 Mapa, pod planem: lista wielokrotnego wyboru wszystkich
+czujników z historią (zaznacz kilka z Ctrl/Cmd, żeby nałożyć je na jeden
+wykres) i zakres 6 h - 30 dni. Wybór zapamiętuje przeglądarka.
 
 ### Zakładka 🧩 Wtyczki - eBUS, Satel, Tuya bez edycji YAML-a
 

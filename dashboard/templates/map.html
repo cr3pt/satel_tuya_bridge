@@ -78,6 +78,20 @@
   svg.rooms-layer polygon.selectable { cursor: pointer; }
   svg.rooms-layer text { fill: var(--text); font-size: 13px; pointer-events: none; user-select: none; }
   svg.rooms-layer text.room-summary { fill: var(--muted); font-size: 11px; }
+  svg.rooms-layer text.room-temp { fill: #f2b93d; font-size: 12.5px; font-weight: 600; }
+  .map-icon .icon-value { position: absolute; left: 50%; top: -18px; transform: translateX(-50%); white-space: nowrap;
+    font-size: 11px; background: rgba(20,22,26,.85); border: 1px solid var(--border); border-radius: 4px; padding: 0 4px; color: var(--text); pointer-events: none; }
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 16px; margin-top: 18px; }
+  .card h2 { font-size: 15px; font-weight: 600; margin: 0 0 12px; }
+  .status-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 10px; }
+  .status-card { background: #262a32; border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; }
+  .status-card .label { font-size: 12.5px; color: var(--muted); }
+  .status-card .value { font-size: 15px; font-weight: 600; margin-top: 4px; }
+  .status-card.on .value { color: var(--ok); }
+  .status-card.violated .value { color: var(--danger); }
+  .status-card button { margin-top: 8px; width: 100%; }
+  .setpoint-row { display: flex; gap: 6px; align-items: center; margin-top: 8px; }
+  .setpoint-row input { width: 90px; }
   svg.rooms-layer .draw-preview-point { fill: var(--accent); }
   svg.rooms-layer .vertex-handle {
     fill: var(--text); stroke: var(--accent); stroke-width: 2; cursor: grab; touch-action: none;
@@ -153,7 +167,17 @@
 </head>
 <body>
 {% include "_nav.html" %}
-<h1><img src="/static/logo.svg" alt="" width="28" height="28" style="vertical-align:middle;margin-right:8px;border-radius:6px;">🏠 Mapa domu</h1>
+<h1><img src="/static/logo.svg" alt="" width="28" height="28" style="vertical-align:middle;margin-right:8px;border-radius:6px;">{% if map_mode == 'edit' %}🏠 Mapa domu - ustawienia{% else %}🗺 Mapa domu{% endif %}</h1>
+{% if map_mode != 'edit' %}
+<div class="hint">
+  Plan domu na żywo: ikony czujek i włączników pokazują aktualny stan (zielona = aktywna),
+  czujniki z wartością liczbową pokazują odczyt nad ikoną, a pomieszczenie przypisane do
+  obwodu grzewczego - temperaturę. <strong>👁 Podgląd</strong> - klik w ikonę lub pomieszczenie
+  pokazuje szczegóły (w pomieszczeniu z obwodem grzewczym można też ustawić temperaturę).
+  <strong>🎛 Sterowanie</strong> - klik w ikonę włącznika Tuya od razu go przełącza.
+  Rysowanie planu i przypisywanie urządzeń: <a href="/settings/map" style="color:var(--accent);">⚙ Ustawienia -&gt; Mapa</a>.
+</div>
+{% else %}
 <div class="hint">
   Interaktywny plan domu - rysuj pomieszczenia (prostokąty i dowolne wieloboki),
   rozmieszczaj na nich dedykowane ikony SVG urządzeń (mapując każdą na
@@ -179,17 +203,24 @@
   (w każdym trybie) pokazuje, jakie
   urządzenia w nim są i jakie reguły ruchu/flow ich używają - liczba pod
   nazwą pomieszczenia (🎬 reguły · 🔀 flow) widać od razu, bez klikania.
+  Pomieszczeniu można przypisać obwód grzewczy (zakładka 🔥 Ogrzewanie) - wtedy na
+  mapie widać jego temperaturę i można ją ustawić.
   Pamiętaj o "💾 Zapisz mapę" - zmiany nie zapisują się same.
 </div>
+{% endif %}
 <div class="msg-box" id="msg"></div>
 
 <div class="toolbar">
   <div class="mode-switch">
+    {% if map_mode == 'edit' %}
+    <button type="button" class="secondary active" data-mode="edit" id="modeEditBtn">✏️ Edycja</button>
+    <button type="button" class="secondary" data-mode="view" id="modeViewBtn">👁 Podgląd</button>
+    {% else %}
     <button type="button" class="secondary active" data-mode="view" id="modeViewBtn">👁 Podgląd</button>
     <button type="button" class="secondary" data-mode="control" id="modeControlBtn">🎛 Sterowanie</button>
-    <button type="button" class="secondary" data-mode="edit" id="modeEditBtn">✏️ Edycja</button>
+    {% endif %}
   </div>
-  <button type="button" id="saveMapBtn">💾 Zapisz mapę</button>
+  {% if map_mode == 'edit' %}<button type="button" id="saveMapBtn">💾 Zapisz mapę</button>{% endif %}
 </div>
 
 <div class="editor-layout">
@@ -237,6 +268,25 @@
     <div id="sidePanelContent" style="display:none;"></div>
   </div>
 </div>
+
+{% if map_mode != 'edit' %}
+<div class="card">
+  <h2>Włączniki i urządzenia</h2>
+  <div id="devicesGrid" class="status-grid"></div>
+</div>
+<div class="card">
+  <h2>Historia czujników</h2>
+  <div class="toolbar">
+    <select id="historySensors" multiple size="4" style="min-width:260px;"></select>
+    <select id="historyRange">
+      <option value="6">6 h</option><option value="24" selected>24 h</option>
+      <option value="168">7 dni</option><option value="720">30 dni</option>
+    </select>
+  </div>
+  <canvas id="historyChart" height="110"></canvas>
+</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.5.1/chart.umd.min.js"></script>
+{% endif %}
 
 <script>
 function escapeHtml(s) {
@@ -465,21 +515,24 @@ async function saveMap() {
   if (resp.ok) showMsg(true, data.message || 'Zapisano');
   else showMsg(false, data.error || 'Błąd zapisu');
 }
-document.getElementById('saveMapBtn').addEventListener('click', saveMap);
+if (document.getElementById('saveMapBtn')) document.getElementById('saveMapBtn').addEventListener('click', saveMap);
 
+const MAP_MODE = {{ (map_mode or 'live') | tojson }};
 function setMode(m) {
   mode = m;
   ['view', 'control', 'edit'].forEach(k => {
-    document.getElementById(`mode${k[0].toUpperCase()}${k.slice(1)}Btn`).classList.toggle('active', k === m);
+    const b = document.getElementById(`mode${k[0].toUpperCase()}${k.slice(1)}Btn`);
+    if (b) b.classList.toggle('active', k === m);
   });
   document.getElementById('palette').style.display = m === 'edit' ? '' : 'none';
   if (m !== 'edit') { activeTool = null; drawPoints = []; updateDrawStatus(); }
   clearSelection();
   renderCanvas();
 }
-document.getElementById('modeViewBtn').addEventListener('click', () => setMode('view'));
-document.getElementById('modeControlBtn').addEventListener('click', () => setMode('control'));
-document.getElementById('modeEditBtn').addEventListener('click', () => setMode('edit'));
+['view', 'control', 'edit'].forEach(k => {
+  const b = document.getElementById(`mode${k[0].toUpperCase()}${k.slice(1)}Btn`);
+  if (b) b.addEventListener('click', () => setMode(k));
+});
 
 function clearSelection() {
   selectedRoomId = null;
@@ -565,6 +618,11 @@ function renderRoomEditPanel(room) {
         ${ROOM_COLORS.map(c => `<button type="button" class="color-swatch ${c === room.color ? 'selected' : ''}" data-color="${c}" style="background:${c}"></button>`).join('')}
       </div>
     </div>
+    <div class="field"><label>Obwód grzewczy (temperatura na mapie)</label>
+      <select id="roomCircuitSelect">
+        <option value="">(brak)</option>
+        ${heatingCfg.circuits.map(c => `<option value="${escapeHtml(c.id)}" ${c.id === room.heating_circuit ? 'selected' : ''}>${escapeHtml(c.name)}</option>`).join('')}
+      </select></div>
     <button type="button" id="roomSaveBtn">✓ Zapisz pomieszczenie</button>
     <button type="button" class="row-remove" id="roomDeleteBtn">🗑 Usuń pomieszczenie</button>
   `);
@@ -578,6 +636,8 @@ function renderRoomEditPanel(room) {
   document.getElementById('roomSaveBtn').addEventListener('click', () => {
     room.label = document.getElementById('roomLabelInput').value.trim();
     room.color = pendingColor;
+    const circuitId = document.getElementById('roomCircuitSelect').value;
+    if (circuitId) room.heating_circuit = circuitId; else delete room.heating_circuit;
     renderCanvas();
     selectRoom(room.id);
   });
@@ -663,7 +723,9 @@ function renderRoomLinksPanel(room) {
         ${linkedAutomationsHtml(findLinkedAutomations(icon))}
       </div>
     `).join('') : '<div class="empty-hint">Brak zamapowanych urządzeń w tym pomieszczeniu.</div>'}
+    ${roomHeatingHtml(room)}
   `);
+  bindSetpointForm();
 }
 
 async function toggleTuyaFromMap(icon) {
@@ -886,11 +948,23 @@ function renderCanvas() {
       text.textContent = room.label;
       svg.appendChild(text);
 
+      let lineY = c.y + 16;
+      const tempText = mode !== 'edit' ? roomTempText(room) : '';
+      if (tempText) {
+        const t = document.createElementNS(ns, 'text');
+        t.setAttribute('x', c.x);
+        t.setAttribute('y', lineY);
+        t.setAttribute('text-anchor', 'middle');
+        t.setAttribute('class', 'room-temp');
+        t.textContent = tempText;
+        svg.appendChild(t);
+        lineY += 15;
+      }
       const summary = roomLinkedSummary(room);
       if (summary.ruleCount || summary.flowCount) {
         const sub = document.createElementNS(ns, 'text');
         sub.setAttribute('x', c.x);
-        sub.setAttribute('y', c.y + 16);
+        sub.setAttribute('y', lineY);
         sub.setAttribute('text-anchor', 'middle');
         sub.setAttribute('class', 'room-summary');
         sub.textContent = `🎬${summary.ruleCount} · 🔀${summary.flowCount}`;
@@ -953,6 +1027,7 @@ function buildIconEl(icon) {
   el.innerHTML = `
     <div class="icon-glyph">${iconSvg(iconKeyFor(icon), width, height)}</div>
     <div class="icon-label">${escapeHtml(icon.label || icon.status_device_label || '(bez etykiety)')}</div>
+    ${mode !== 'edit' && iconValueText(s) ? `<div class="icon-value">${escapeHtml(iconValueText(s))}</div>` : ''}
   `;
   if (mode === 'edit') {
     el.addEventListener('pointerdown', (e) => { if (!activeTool) startIconDrag(e, icon); });
@@ -1177,20 +1252,213 @@ async function refreshStatuses() {
     const s = icon.status_key ? statusByKey[icon.status_key] : null;
     const active = s && ACTIVE_VALUES.has(String(s.value).toLowerCase());
     el.classList.toggle('inactive', !active);
+    if (mode !== 'edit') {
+      const txt = iconValueText(s);
+      let badge = el.querySelector('.icon-value');
+      if (txt && !badge) { badge = document.createElement('div'); badge.className = 'icon-value'; el.appendChild(badge); }
+      if (badge) { if (txt) badge.textContent = txt; else badge.remove(); }
+    }
   });
+  if (MAP_MODE !== 'edit') renderDevicesGrid(rows);
   if (selectedIconId && (mode === 'view' || mode === 'control')) {
     const icon = mapData.icons.find(i => i.id === selectedIconId);
     if (icon) renderIconStatusPanel(icon);
   }
 }
 
+// ---- Ogrzewanie na mapie: obwody przypisane do pomieszczeń ----
+let heatingCfg = { circuits: [], dhw: {} };
+let heatingControls = {};
+let latestReadings = {};
+let sensorLabels = {};
+
+async function loadHeating() {
+  try {
+    const [cfg, controls] = await Promise.all([
+      fetch('/api/config/heating').then(r => r.ok ? r.json() : { circuits: [], dhw: {} }),
+      fetch('/api/plugins/ebus/controls').then(r => r.ok ? r.json() : []).catch(() => []),
+    ]);
+    heatingCfg = cfg;
+    const configured = await fetch('/api/config/sensors').then(r => r.ok ? r.json() : []).catch(() => []);
+    sensorLabels = Object.fromEntries((configured || []).map(x => [x.name, x.label || x.name]));
+    heatingControls = Object.fromEntries((controls || []).map(c => [c.id, c]));
+  } catch (e) { }
+}
+
+function circuitSensorNames() {
+  const names = new Set();
+  heatingCfg.circuits.forEach(c => {
+    if (c.temp_sensor) names.add(c.temp_sensor);
+    if (c.setpoint_sensor) names.add(c.setpoint_sensor);
+    (c.sensors || []).forEach(n => names.add(n));
+  });
+  return Array.from(names);
+}
+
+async function refreshReadings() {
+  const names = circuitSensorNames();
+  if (!names.length) return;
+  try {
+    latestReadings = await (await fetch('/api/sensors/latest?names=' + encodeURIComponent(names.join(',')))).json();
+  } catch (e) { }
+  if (mode !== 'edit') renderCanvas();
+  if (selectedRoomId && mode !== 'edit' && !document.activeElement?.closest?.('.setpoint-row')) {
+    const room = mapData.rooms.find(r => r.id === selectedRoomId);
+    if (room) renderRoomLinksPanel(room);
+  }
+}
+
+function fmtNum(v) { return (Math.round(v * 10) / 10).toLocaleString('pl-PL'); }
+function readingText(name) {
+  const r = latestReadings[name];
+  return r ? fmtNum(r.v) : null;
+}
+function circuitFor(room) {
+  return room.heating_circuit ? heatingCfg.circuits.find(c => c.id === room.heating_circuit) : null;
+}
+function roomTempText(room) {
+  const c = circuitFor(room);
+  if (!c) return '';
+  const t = c.temp_sensor ? readingText(c.temp_sensor) : null;
+  const sp = c.setpoint_sensor ? readingText(c.setpoint_sensor) : null;
+  if (t === null && sp === null) return '🌡 —';
+  return '🌡 ' + (t !== null ? t + '°C' : '—') + (sp !== null ? ' → ' + sp + '°C' : '');
+}
+
+function roomHeatingHtml(room) {
+  const c = circuitFor(room);
+  if (!c) return '';
+  const rows = [];
+  const seen = new Set();
+  [c.temp_sensor, c.setpoint_sensor, ...(c.sensors || [])].filter(Boolean).forEach(n => {
+    if (seen.has(n)) return; seen.add(n);
+    const label = n === c.temp_sensor ? 'Temperatura' : n === c.setpoint_sensor ? 'Zadana (odczyt)' : (sensorLabels[n] || n);
+    rows.push(`<div class="status-row"><span class="k">${escapeHtml(label)}</span><span>${readingText(n) ?? '—'}</span></div>`);
+  });
+  const ctrl = c.control ? heatingControls[c.control] : null;
+  let ctrlHtml = '';
+  if (ctrl && ctrl.enabled) {
+    const current = c.setpoint_sensor && latestReadings[c.setpoint_sensor] ? latestReadings[c.setpoint_sensor].v : ctrl.min;
+    ctrlHtml = `<div class="setpoint-row">
+        <input type="number" id="setpointInput" min="${ctrl.min}" max="${ctrl.max}" step="${ctrl.step}" value="${escapeHtml(current)}">
+        <span>${escapeHtml(ctrl.unit)}</span>
+        <button type="button" id="setpointBtn" data-control="${escapeHtml(ctrl.id)}">Ustaw</button>
+      </div>
+      <div class="empty-hint" id="setpointMsg" style="margin-top:4px;">${escapeHtml(ctrl.note || '')}</div>`;
+  } else if (c.control) {
+    ctrlHtml = '<div class="empty-hint" style="margin-top:6px;">Sterowanie tego obwodu jest wyłączone w konfiguracji eBUS.</div>';
+  }
+  return `<div style="margin-top:12px;border-top:1px solid var(--border);padding-top:10px;">
+      <div style="font-weight:600;margin-bottom:6px;">🔥 ${escapeHtml(c.name)}</div>
+      ${rows.join('') || '<div class="empty-hint">Brak czujników w obwodzie.</div>'}
+      ${ctrlHtml}
+    </div>`;
+}
+
+function bindSetpointForm() {
+  const btn = document.getElementById('setpointBtn');
+  if (!btn) return;
+  btn.addEventListener('click', async () => {
+    const msg = document.getElementById('setpointMsg');
+    const value = parseFloat(document.getElementById('setpointInput').value);
+    btn.disabled = true;
+    msg.textContent = '⏳ Zapis do kotła i odczyt zwrotny...';
+    try {
+      const resp = await authorizedFetch(`/api/plugins/ebus/controls/${encodeURIComponent(btn.dataset.control)}`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ value }),
+      });
+      const data = await resp.json();
+      msg.textContent = resp.ok ? `✅ Ustawiono ${fmtNum(data.readback ?? value)}` : '❌ ' + (data.error || 'Błąd');
+    } catch (e) { msg.textContent = '❌ ' + e.message; }
+    btn.disabled = false;
+  });
+}
+
+function iconValueText(s) {
+  if (!s) return '';
+  const v = String(s.value);
+  // Tylko wartości liczbowe (np. "21.5", "21.5 °C", "48%") - stany on/off pokazuje kolor ikony.
+  return /^-?\d+([.,]\d+)?\s*\S{0,4}$/.test(v.trim()) ? v.trim() : '';
+}
+
+// ---- Karty urządzeń pod mapą ----
+const DEVICE_CATEGORIES = { tuya: 'Tuya', satel_output: 'Wyjście Satel', homewhiz: 'HomeWhiz', lg_thinq: 'LG ThinQ', iqua: 'iQua', smartthings: 'SmartThings' };
+function renderDevicesGrid(rows) {
+  const grid = document.getElementById('devicesGrid');
+  if (!grid) return;
+  const items = rows.filter(r => DEVICE_CATEGORIES[r.category]);
+  if (!items.length) { grid.innerHTML = '<div class="empty-hint">Brak urządzeń.</div>'; return; }
+  const html = items.map(r => {
+    const v = String(r.value || '').toLowerCase();
+    const cls = v.startsWith('włącz') ? 'on' : (v === 'niedostępne' || v === 'poza siecią') ? 'violated' : '';
+    const canToggle = r.category === 'tuya' && (v === 'włączone' || v === 'wyłączone');
+    return `<div class="status-card ${cls}">
+      <div class="label">${escapeHtml(DEVICE_CATEGORIES[r.category])} · ${escapeHtml(r.label)}</div>
+      <div class="value">${escapeHtml(r.value)}</div>
+      ${canToggle ? `<button type="button" class="secondary dev-toggle" data-device="${escapeHtml(r.label)}" data-next="${v === 'włączone' ? 'off' : 'on'}">⏻ ${v === 'włączone' ? 'Wyłącz' : 'Włącz'}</button>` : ''}
+    </div>`;
+  }).join('');
+  if (grid.dataset.html === html) return;
+  grid.dataset.html = html;
+  grid.innerHTML = html;
+  grid.querySelectorAll('.dev-toggle').forEach(b => b.addEventListener('click', async () => {
+    b.disabled = true; b.textContent = '⏳...';
+    try {
+      const resp = await authorizedFetch(`/api/tuya/${encodeURIComponent(b.dataset.device)}/${b.dataset.next}`, { method: 'POST' });
+      const data = await resp.json();
+      if (!resp.ok) showMsg(false, data.error || 'Błąd');
+    } catch (e) { }
+    setTimeout(refreshStatuses, 800);
+  }));
+}
+
+// ---- Historia czujników (dowolne czujniki z historii) ----
+let historyChart = null;
+async function initHistory() {
+  const sel = document.getElementById('historySensors');
+  if (!sel) return;
+  const names = await (await fetch('/api/sensors')).json();
+  let saved = [];
+  try { saved = JSON.parse(localStorage.getItem('mapHistorySensors') || '[]'); } catch (e) { }
+  sel.innerHTML = names.map(n => `<option value="${escapeHtml(n)}" ${saved.includes(n) ? 'selected' : ''}>${escapeHtml(sensorLabels[n] || n)}</option>`).join('');
+  if (!sel.selectedOptions.length && sel.options.length) sel.options[0].selected = true;
+  sel.addEventListener('change', loadHistoryChart);
+  document.getElementById('historyRange').addEventListener('change', loadHistoryChart);
+  await loadHistoryChart();
+}
+async function loadHistoryChart() {
+  const sel = document.getElementById('historySensors');
+  const names = Array.from(sel.selectedOptions).map(o => o.value);
+  try { localStorage.setItem('mapHistorySensors', JSON.stringify(names)); } catch (e) { }
+  const hours = document.getElementById('historyRange').value;
+  const colors = ['#4d8dfd', '#3dd68c', '#e5484d', '#f2b93d', '#c792ea', '#5ecbe0', '#ff9f68', '#8b93a1'];
+  const datasets = await Promise.all(names.map(async (n, i) => {
+    const data = await (await fetch(`/api/history?sensor=${encodeURIComponent(n)}&hours=${hours}`)).json();
+    return { label: sensorLabels[n] || n, data: data.map(d => ({ x: d.t * 1000, y: d.v })), borderColor: colors[i % colors.length], pointRadius: 0, tension: 0.2 };
+  }));
+  if (!window.Chart) return;
+  if (historyChart) historyChart.destroy();
+  historyChart = new Chart(document.getElementById('historyChart'), {
+    type: 'line', data: { datasets },
+    options: { parsing: false, animation: false,
+      scales: { x: { type: 'linear', min: Date.now() - hours * 3600e3, max: Date.now(), ticks: { color: '#8b93a1', maxTicksLimit: 8, callback: v => new Date(v).toLocaleString('pl-PL') }, grid: { color: '#2c3038' } },
+                y: { ticks: { color: '#8b93a1' }, grid: { color: '#2c3038' } } },
+      plugins: { legend: { labels: { color: '#e6e8eb' } } } },
+  });
+}
+
 (async () => {
   await refreshAuthNav();
   await loadContext();
   await loadAutomationsAndFlows();
+  await loadHeating();
   await loadMap();
+  if (MAP_MODE === 'edit') setMode('edit');
   await refreshStatuses();
+  await refreshReadings();
   setInterval(refreshStatuses, 2000);
+  setInterval(refreshReadings, 15000);
+  if (MAP_MODE !== 'edit') initHistory();
 })();
 </script>
 </body>
