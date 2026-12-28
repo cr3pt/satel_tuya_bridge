@@ -211,6 +211,7 @@
       <button type="button" class="secondary" id="bulkRemoveBtn" style="color: var(--danger);">Usuń pokazane</button>
     </div>
     <div id="sensorsRows"></div>
+    <button type="button" class="add-row-btn" id="wolfProfileBtn" disabled>+ Dodaj profil Wolf FGB-28</button>
     <button type="button" class="add-row-btn" id="addSensorBtn">+ Dodaj czujnik</button>
   </div>
 
@@ -375,10 +376,46 @@ function collectSensors() {
 }
 
 async function loadSensors() {
-  const sensors = await (await fetch('/api/plugins/ebus/sensors')).json();
+  const response = await fetch('/api/plugins/ebus/sensors');
+  if (!response.ok) throw new Error('Nie udało się pobrać czujników');
+  const sensors = await response.json();
   (sensors || []).forEach(s => addSensorRow(s));
 }
-loadSensors();
+const wolfButton = document.getElementById('wolfProfileBtn');
+loadSensors().then(() => { wolfButton.disabled = false; })
+  .catch(e => showMsg('sensorsMsg', false, e.message));
+
+wolfButton.addEventListener('click', async () => {
+  wolfButton.disabled = true;
+  try {
+    const response = await fetch('/api/plugins/ebus/profiles/wolf-fgb28');
+    if (!response.ok) throw new Error('Nie udało się pobrać profilu Wolf');
+    const profile = await response.json();
+    const names = new Set(Array.from(document.querySelectorAll('#sensorsRows .s-name'), i => i.value.trim()));
+    const topics = new Set(Array.from(document.querySelectorAll('#sensorsRows .s-topic'), i => i.value.trim()));
+    const skipped = [];
+    for (const sensor of profile) {
+      if (names.has(sensor.name) || topics.has(sensor.mqtt_topic)) {
+        skipped.push(sensor.label);
+        continue;
+      }
+      addSensorRow(sensor);
+      names.add(sensor.name);
+      topics.add(sensor.mqtt_topic);
+    }
+    document.getElementById('sensorFilter').value = '';
+    applySensorFilter();
+    renderDiscoveredTopics();
+    const added = profile.length - skipped.length;
+    showMsg('sensorsMsg', true, 'Dodano do formularza ' + added + ' czujników. ' +
+      (skipped.length ? 'Pominięto zajęte nazwy lub tematy (' + skipped.join(', ') + '). ' : '') +
+      (added ? 'Sprawdź listę i kliknij „Zapisz czujniki”.' : ''));
+  } catch (e) {
+    showMsg('sensorsMsg', false, e.message);
+  } finally {
+    wolfButton.disabled = false;
+  }
+});
 
 document.getElementById('saveSensorsBtn').addEventListener('click', async () => {
   try {

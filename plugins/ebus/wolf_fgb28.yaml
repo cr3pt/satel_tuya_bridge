@@ -1,0 +1,76 @@
+sensors:
+  - name: fgb28_plomien
+    label: "Płomień palnika"
+    mqtt_topic: "ebusd/fha/FHA_status_a"
+    mqtt_field: "flame"
+    targets: {history: true, mqtt_publish: false, tuya_virtual_device: false, tuya_dp: ""}
+  - name: fgb28_modulacja
+    label: "Modulacja palnika (%)"
+    mqtt_topic: "ebusd/fha/PM025"
+    mqtt_field: "Capacity"
+    targets: {history: true, mqtt_publish: false, tuya_virtual_device: false, tuya_dp: ""}
+  - name: fgb28_pompa
+    label: "Wysterowanie pompy kotłowej (%)"
+    mqtt_topic: "ebusd/fha/PM052"
+    mqtt_field: "RotSpeed"
+    targets: {history: true, mqtt_publish: false, tuya_virtual_device: false, tuya_dp: ""}
+  - name: fgb28_cisnienie
+    label: "Ciśnienie instalacji (bar)"
+    mqtt_topic: "ebusd/fha/PM047"
+    mqtt_field: "P_Circuit"
+    targets: {history: true, mqtt_publish: false, tuya_virtual_device: false, tuya_dp: ""}
+  - name: fgb28_spaliny
+    label: "Temperatura spalin (°C)"
+    mqtt_topic: "ebusd/fgb28/spaliny_30"
+    mqtt_field: "value"
+    targets: {history: true, mqtt_publish: false, tuya_virtual_device: false, tuya_dp: ""}
+  - name: fgb28_powrot
+    label: "Temperatura powrotu (°C)"
+    mqtt_topic: "ebusd/fha/PM008"
+    mqtt_field: "TempReturn"
+    targets: {history: true, mqtt_publish: false, tuya_virtual_device: false, tuya_dp: ""}
+  - name: fgb28_kociol
+    label: "Temperatura kotła (°C)"
+    mqtt_topic: "ebusd/betrd_bm/temp_burner"
+    mqtt_field: "0"
+    targets: {history: true, mqtt_publish: false, tuya_virtual_device: false, tuya_dp: ""}
+  - name: fgb28_cwu
+    label: "Temperatura CWU (°C)"
+    mqtt_topic: "ebusd/feuerung/warmwasser_ist"
+    mqtt_field: "warmwasser_ist"
+    targets: {history: true, mqtt_publish: false, tuya_virtual_device: false, tuya_dp: ""}
+  - name: fgb28_starty
+    label: "Liczba uruchomień palnika"
+    mqtt_topic: "ebusd/feuerung/hg91"
+    mqtt_field: "brennerstarts"
+    targets: {history: true, mqtt_publish: false, tuya_virtual_device: false, tuya_dp: ""}
+  - name: fgb28_godziny
+    label: "Godziny pracy palnika"
+    mqtt_topic: "ebusd/feuerung/hg90"
+    mqtt_field: "betriebsstunden_brenner"
+    targets: {history: true, mqtt_publish: false, tuya_virtual_device: false, tuya_dp: ""}
+  - name: fgb28_tryb
+    label: "Tryb sterownika"
+    mqtt_topic: "ebusd/fgb28/tryb_kotla"
+    mqtt_field: "value"
+    targets: {history: true, mqtt_publish: false, tuya_virtual_device: false, tuya_dp: ""}
+  - name: fgb28_zadanie
+    label: "Żądanie regulatora CO lub CWU"
+    mqtt_topic: "ebusd/kaskada/Demand_f1_10"
+    mqtt_field: "status"
+    targets: {history: true, mqtt_publish: false, tuya_virtual_device: false, tuya_dp: ""}
+  - name: fgb28_mieszacz
+    label: "Stan mieszacza MM"
+    mqtt_topic: "ebusd/mm/FS101_FS102_FS103_FS104"
+    mqtt_field: "MixerStatus"
+    targets: {history: true, mqtt_publish: false, tuya_virtual_device: false, tuya_dp: ""}
+  - name: fgb28_pokoj
+    label: "Temperatura pokojowa RM-2 (°C)"
+    mqtt_topic: "ebusd/rm2/room_temperature_current"
+    mqtt_field: "value"
+    targets: {history: true, mqtt_publish: false, tuya_virtual_device: false, tuya_dp: ""}
+  - name: fgb28_nastawa
+    label: "Temperatura zadana RM-2 (°C)"
+    mqtt_topic: "ebusd/rm2/TempRoomSet"
+    mqtt_field: "0"
+    targets: {history: true, mqtt_publish: false, tuya_virtual_device: false, tuya_dp: ""}

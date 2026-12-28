@@ -616,6 +616,16 @@ wyboru - patrz sekcja "eBUS / ebusd" niżej.
 
 ## eBUS / ebusd (dane z kotła Wolf)
 
+**Profil Wolf FGB-28 w Satuy.** W zakładce Wtyczki → eBUS kliknij
+„Dodaj profil Wolf FGB-28”. Satuy uzupełni formularz o maksymalnie 15
+czujników z [profilu](plugins/ebus/wolf_fgb28.yaml). Używa zapisanego
+prefiksu odczytu ebusd i pomija zajęte nazwy oraz tematy, także w ukrytych
+wierszach. Sprawdź podsumowanie i wybierz „Zapisz czujniki”. Nowe wpisy
+mają włączoną historię, a publikację MQTT i przekazywanie do Tuya wyłączone.
+Profil zakłada JSON ebusd i nazwy tematów z konfiguracji Wolf. Nie wysyła
+poleceń do kotła. Jeśli temat mieszacza obsługuje już TempFloor, Satuy
+zachowa ten wybór i pominie MixerStatus.
+
 > Do zebrania pełnych danych z działającego kotła (nieznane komunikaty,
 > surowy ruch z magistrali, znaczniki zmian z panelu) służy skrypt
 > `tools/ebusd_collect.sh` - instrukcja w [tools/EBUSD_COLLECT.md](tools/EBUSD_COLLECT.md).

@@ -556,6 +556,30 @@ class TestTuyaLocalPluginPage:
 
 
 class TestEbusPluginPage:
+    async def test_wolf_preview(self, client):
+        url = "/api/plugins/ebus/profiles/wolf-fgb28"
+        headers = _basic_auth_header("test_haslo_123")
+        assert (await client.get(url)).status_code == 401
+        before = await (await client.get("/api/plugins/ebus/sensors", headers=headers)).get_json()
+        rows = await (await client.get(url, headers=headers)).get_json()
+        assert len(rows) == len({s["mqtt_topic"] for s in rows}) == 15
+        assert all(s["targets"] == dict(history=True, mqtt_publish=False,
+                                        tuya_virtual_device=False, tuya_dp="") for s in rows)
+        fields = {s["mqtt_topic"]: s["mqtt_field"] for s in rows}
+        assert fields["ebusd/fha/PM025"] == "Capacity"
+        assert fields["ebusd/rm2/TempRoomSet"] == "0"
+        assert await (await client.get("/api/plugins/ebus/sensors", headers=headers)).get_json() == before
+        page = await client.get("/plugins/ebus", headers=headers)
+        assert b'wolfProfileBtn' in await page.get_data()
+
+    async def test_wolf_prefix(self, client):
+        from plugins.ebus.routes import _wolf_profile
+        from dashboard.setup import clean_sensors_payload
+
+        rows = _wolf_profile({"ebusd_prefix": "/dom/kociol/"})
+        assert all(s["mqtt_topic"].startswith("dom/kociol/") for s in rows)
+        assert clean_sensors_payload(rows) == (rows, None)
+
     async def test_page_redirects_to_login_without_auth(self, client):
         resp = (await client.get("/plugins/ebus", follow_redirects=False))
         assert resp.status_code == 302
