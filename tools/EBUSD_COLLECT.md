@@ -143,3 +143,12 @@ Pomija niepełne cykle i cykle z przerwą między próbkami płomienia ponad 90 
 Raport pokazuje czas polski. Ostatnia kolumna porównuje postój między
 kolejnymi pełnymi cyklami CO z podaną blokadą. Domyślne 20 minut służy
 wyłącznie do obliczeń. Skrypt nie zmienia ustawień kotła.
+
+## Dekoder i testy ramek FGB-28
+
+    echo '{"tn371":190,"uflags4":5}' | python3 tools/fgb_decode.py
+
+Testy domyślnie korzystają z lokalnej kopii fgb28.csv z wersji adc975d.
+Aby zweryfikować aktualny plik z repozytorium konfiguracji, uruchom w Satuy
+
+    FGB28_CSV=../ebusd-configuration-wolf/fgb28.csv sh tests/run_offline.sh tests/test_fgb_frames.py
