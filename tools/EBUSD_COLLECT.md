@@ -128,3 +128,18 @@ jeśli chcesz, przejrzyj `ebusd.log` przed wysłaniem).
 Jeśli skrypt ostrzeże, że wersja `ebusd` jest starsza niż 26.1, warto ją
 zaktualizować (poprawki błędów, m.in. sprawdzanie zakresów dla typów o
 zmiennej długości).
+
+## Analiza cykli palnika Wolf FGB-28
+
+Po rozpakowaniu archiwum uruchom w katalogu Satuy (Python 3.9 lub nowszy)
+
+    python3 tools/ebusd_cykle.py /ścieżka/do/mqtt.log --blokada-min 20 > cykle.csv
+
+Analizator działa offline. Korzysta z pola flame w ebusd/fha/FHA_status_a
+i status w ebusd/kaskada/Demand_f1_10. Rozróżnia CO i CWU. Sprzeczne lub
+brakujące żądania oznacza jako niepewne. Żądanie jest ważne przez 100 s.
+Pomija niepełne cykle i cykle z przerwą między próbkami płomienia ponad 90 s.
+
+Raport pokazuje czas polski. Ostatnia kolumna porównuje postój między
+kolejnymi pełnymi cyklami CO z podaną blokadą. Domyślne 20 minut służy
+wyłącznie do obliczeń. Skrypt nie zmienia ustawień kotła.
