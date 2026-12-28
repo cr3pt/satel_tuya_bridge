@@ -7,6 +7,9 @@ import asyncio
 import logging
 import threading
 import time
+from pathlib import Path
+
+import yaml
 
 from quart import Quart, jsonify, render_template, request
 
@@ -90,12 +93,26 @@ def _controller_for(ebus_cfg: dict) -> EbusController:
     return ctrl
 
 
+def _wolf_profile(ebus_cfg: dict) -> list[dict]:
+    profile = Path(__file__).with_name("wolf_fgb28.yaml")
+    sensors = yaml.safe_load(profile.read_text(encoding="utf-8"))["sensors"]
+    prefix = _ebusd_prefix(ebus_cfg)
+    for sensor in sensors:
+        sensor["mqtt_topic"] = prefix + "/" + sensor["mqtt_topic"].split("/", 1)[1]
+    return sensors
+
+
 def register(app: Quart, *, require_auth, get_auth_guard, get_config_raw, get_config_store,
              reload_bridge_config, enqueue_bridge_reload, **_ignored) -> PluginMeta:
 
     @app.route("/plugins/ebus")
     async def ebus_plugin_page():
         return await render_template("ebus/index.html")
+
+    @app.route("/api/plugins/ebus/profiles/wolf-fgb28", methods=["GET"])
+    @require_auth(get_guard=get_auth_guard)
+    async def api_wolf_fgb28_profile():
+        return jsonify(_wolf_profile(get_config_raw().get("ebus") or {}))
 
     @app.route("/api/plugins/ebus/sensors", methods=["GET"])
     async def api_plugin_ebus_sensors_get():
